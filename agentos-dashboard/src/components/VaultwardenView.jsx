@@ -14,6 +14,10 @@ export function VaultwardenView() {
   const [signups, setSignups] = useState(null)   // true — регистрация открыта
   const [signupsBusy, setSignupsBusy] = useState(false)
   const [paths, setPaths] = useState(null)       // актуальные пути из /etc/lifeos/install.conf
+  const [version, setVersion] = useState(null)  // { installed, latest, webVault, updateAvailable }
+  const [updating, setUpdating] = useState(false)
+  const [updateLog, setUpdateLog] = useState('')
+  const [updateErr, setUpdateErr] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -30,6 +34,16 @@ export function VaultwardenView() {
         else setErr('компонент не найден в списке')
       })
       .catch(() => { if (alive) setErr('сервер недоступен') })
+    return () => { alive = false }
+  }, [reloadKey])
+
+  // Версия: установленная читается из самого бинарника, доступная — из GitHub (кэш на сервере).
+  useEffect(() => {
+    let alive = true
+    fetch('/api/components/vaultwarden/version')
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (alive && j) setVersion(j) })
+      .catch(() => { /* сеть недоступна — блок версии просто не покажется */ })
     return () => { alive = false }
   }, [reloadKey])
 
@@ -65,6 +79,41 @@ export function VaultwardenView() {
       setErr('сервер недоступен')
     } finally {
       setSignupsBusy(false)
+    }
+  }
+
+  // Обновление: команда живёт на сервере (бэкенд сам скачивает образ, проверяет версию,
+  // делает бэкап и откат при неудаче). Здесь — запуск и показ живого лога.
+  const startUpdate = async () => {
+    if (updating) return
+    setUpdating(true); setUpdateErr(''); setUpdateLog('')
+    try {
+      const r = await fetch('/api/components/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'vaultwarden' }),
+      })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) { setUpdateErr(j?.error || 'не удалось запустить обновление'); setUpdating(false); return }
+      const started = Date.now()
+      const tick = async () => {
+        try {
+          const st = await (await fetch('/api/components/update/status?id=vaultwarden')).json()
+          if (st?.log) setUpdateLog(st.log)
+          if (st?.state === 'done' || st?.state === 'error') {
+            setUpdating(false)
+            if (st.state === 'error') setUpdateErr('обновление не удалось — служба осталась на прежней версии')
+            setReloadKey(k => k + 1)
+            return
+          }
+          if (Date.now() - started > 20 * 60 * 1000) {
+            setUpdating(false); setUpdateErr('обновление идёт слишком долго — проверь лог службы'); return
+          }
+          setTimeout(tick, 2500)
+        } catch { setTimeout(tick, 3000) }
+      }
+      setTimeout(tick, 1500)
+    } catch {
+      setUpdateErr('сервер недоступен'); setUpdating(false)
     }
   }
 
@@ -109,6 +158,37 @@ export function VaultwardenView() {
             </p>
           </div>
         </div>
+
+        {/* Версия: установленная — всегда; доступное обновление — только когда оно есть. */}
+        <div className="flex items-center gap-1.5 mt-3 flex-wrap">
+          <span className="text-[11px] px-2 py-1 rounded-lg bg-bg-card text-text-muted">
+            {version?.installed ? `Vaultwarden ${version.installed}` : 'версия неизвестна'}
+          </span>
+          {version?.webVault && (
+            <span className="text-[11px] text-text-muted">веб-морда {version.webVault}</span>
+          )}
+          {version?.updateAvailable ? (
+            <>
+              <span className="text-[11px] px-2 py-1 rounded-lg bg-warning/15 text-warning">
+                доступно {version.latest}
+              </span>
+              <button
+                onClick={startUpdate}
+                disabled={updating}
+                title={`Обновить ${version.installed} → ${version.latest}`}
+                className="px-2.5 py-1.5 border border-accent/50 text-accent rounded-lg text-[12px] hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-1.5">
+                <Icon name={updating ? 'Loader' : 'Download'} size={13} className={updating ? 'animate-spin' : ''} />
+                {updating ? 'Обновляю…' : 'Обновить'}
+              </button>
+            </>
+          ) : version?.latest ? (
+            <span className="text-[11px] px-2 py-1 rounded-lg bg-success/15 text-success">последняя версия</span>
+          ) : null}
+        </div>
+        {updating && updateLog && (
+          <pre className="mt-2 text-[10px] leading-snug text-text-muted bg-bg-card rounded-lg p-2 max-h-24 overflow-auto whitespace-pre-wrap">{updateLog}</pre>
+        )}
+        {updateErr && <div className="text-[11px] text-danger mt-1">{updateErr}</div>}
 
         <div className="flex items-center gap-1.5 mt-3 flex-wrap">
           <span className={`text-[11px] px-2 py-1 rounded-lg whitespace-nowrap ${

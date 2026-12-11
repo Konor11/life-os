@@ -1271,6 +1271,7 @@ app.post('/api/harness/setup', async (req, res) => {
 const installs = {}  // id -> {state, log}
 const uninstalls = {}  // id -> {state, log}
 const updates = {}  // id -> {state, log}
+const componentUpdates = {}  // id -> {state, log} — обновления компонентов (vaultwarden и т.п.)
 
 // Run `cmd` in the background with LIVE streaming logs (exec buffers everything
 // until exit — the user would stare at "running..." with no feedback).
@@ -1934,6 +1935,84 @@ echo "[данные] $DATA_DIR (не удаляются при удалении 
 echo "[внимание] Регистрация СЕЙЧАС ОТКРЫТА — на публичном домене зарегистрируется любой."
 echo "[внимание] После того как заведёшь свой аккаунт, закрой её:"
 echo "  sed -i 's/^SIGNUPS_ALLOWED=.*/SIGNUPS_ALLOWED=false/' $ENV_FILE && systemctl restart vaultwarden"`,
+    // Обновление in-place: тот же путь, что у установки (официальный Alpine-образ),
+    // но со страховкой — версия нового бинарника проверяется ДО остановки службы,
+    // а после запуска проверяется /api/config. Не поднялось — автоматический откат.
+    update: `
+set -e
+INSTALL_DIR=/opt/vaultwarden
+BIN="$INSTALL_DIR/vaultwarden"
+TMPD="$(mktemp -d)"
+trap 'rm -rf "$TMPD"' EXIT
+
+CUR="$("$BIN" --version 2>/dev/null | head -1 | awk '{print $2}')"
+TAG="$(curl -fsS --max-time 30 https://api.github.com/repos/dani-garcia/vaultwarden/releases/latest \\
+  | python3 -c "import json,sys;print(json.load(sys.stdin)['tag_name'])" 2>/dev/null || true)"
+[ -n "$TAG" ] || { echo "[ошибка] не удалось узнать последнюю версию с GitHub"; exit 1; }
+echo "[версия] установлена: \${CUR:-неизвестна}; последняя: $TAG"
+if [ "$CUR" = "$TAG" ]; then echo "[версия] обновление не требуется"; exit 0; fi
+
+# Vaultwarden не публикует бинарные ассеты — берём из официального Alpine-образа.
+curl -fsSL --max-time 90 -o "$TMPD/die" https://raw.githubusercontent.com/jjlin/docker-image-extract/main/docker-image-extract
+chmod +x "$TMPD/die"
+( cd "$TMPD" && timeout 900 ./die "vaultwarden/server:$TAG-alpine" ) || { echo "[ошибка] образ $TAG-alpine не распаковался"; exit 1; }
+SRC_BIN="$(find "$TMPD" -maxdepth 4 -type f -name vaultwarden | head -1)"
+[ -n "$SRC_BIN" ] || { echo "[ошибка] в образе нет бинарника vaultwarden"; exit 1; }
+
+# Проверка ДО остановки: если образ не тот — прод не трогаем.
+chmod +x "$SRC_BIN"
+NEW="$("$SRC_BIN" --version 2>/dev/null | head -1 | awk '{print $2}')"
+[ "$NEW" = "$TAG" ] || { echo "[ошибка] новый бинарник сообщает '$NEW' вместо '$TAG' — отмена"; exit 1; }
+echo "[проверка] новый бинарник отвечает: $NEW"
+
+# Один слот бэкапа (предыдущая версия) — достаточно для отката, копии не копятся.
+BK="$INSTALL_DIR/backup-prev"
+rm -rf "$BK"; mkdir -p "$BK"
+cp -a "$BIN" "$BK/vaultwarden"
+[ -d "$INSTALL_DIR/web-vault" ] && cp -a "$INSTALL_DIR/web-vault" "$BK/web-vault"
+echo "$CUR" > "$BK/version"
+
+WAS_ACTIVE="$(systemctl is-active vaultwarden.service 2>/dev/null || true)"
+systemctl stop vaultwarden.service 2>/dev/null || true
+
+install -m 0755 "$SRC_BIN" "$INSTALL_DIR/vaultwarden"
+SRC_VAULT="$(dirname "$SRC_BIN")/web-vault"
+if [ -d "$SRC_VAULT" ]; then
+  rm -rf "$INSTALL_DIR/web-vault"
+  cp -a "$SRC_VAULT" "$INSTALL_DIR/web-vault"
+  echo "[веб-морда] обновлена: $(cat "$INSTALL_DIR/web-vault/version.json" 2>/dev/null || echo 'версия неизвестна')"
+fi
+
+# Поднимаем для проверки, даже если компонент был выключен: «обновилось» без проверки —
+# это только слова. После проверки вернём исходное состояние.
+systemctl start vaultwarden.service
+CODE=""
+for i in $(seq 1 25); do
+  sleep 1
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8222/api/config || true)"
+  [ "$CODE" = "200" ] && break
+done
+
+if [ "$CODE" != "200" ]; then
+  echo "[ошибка] после обновления служба не отвечает (код: \${CODE:-нет}) — откат на $CUR"
+  systemctl stop vaultwarden.service 2>/dev/null || true
+  install -m 0755 "$BK/vaultwarden" "$INSTALL_DIR/vaultwarden"
+  if [ -d "$BK/web-vault" ]; then rm -rf "$INSTALL_DIR/web-vault"; cp -a "$BK/web-vault" "$INSTALL_DIR/web-vault"; fi
+  systemctl start vaultwarden.service 2>/dev/null || true
+  sleep 3
+  echo "[откат] вернулись на $CUR"
+  exit 1
+fi
+
+if [ "$WAS_ACTIVE" != "active" ]; then
+  systemctl stop vaultwarden.service
+  echo "[служба] компонент был выключен — оставил выключенным"
+else
+  echo "[служба] active"
+fi
+echo "[готово] Vaultwarden $CUR → $TAG"
+`,
+    updateTimeout: 1200000,
     // Удаление компонента НЕ трогает хранилище: там лежат пароли и ключи.
     uninstall: `systemctl stop vaultwarden.service 2>/dev/null || true
 systemctl disable vaultwarden.service 2>/dev/null || true
@@ -2009,6 +2088,8 @@ async function discoverComponents() {
       service: c.service || null,
       canControl: !!c.service && !!c.start && !!c.stop,
       running: c.service ? await serviceRunning(c.service) : null,
+      // updateCmd — тот же контракт, что у движков (HarnessView рисует кнопку по нему).
+      updateCmd: c.update || null,
     })
   }
   return out
@@ -2349,6 +2430,91 @@ app.post('/api/components/uninstall', (req, res) => {
       uninstalls[id].log += (e?.stdout || '') + (e?.stderr || '') + `\n[удаление завершено] ${e?.message || ''}`
     })
   res.json({ ok: true, state: 'running' })
+})
+
+// POST /api/components/update — обновление компонента на месте (def.update).
+// Та же механика, что у движков: команда уходит в bash, лог копится для интерфейса.
+app.post('/api/components/update', (req, res) => {
+  const { id } = req.body || {}
+  const def = COMPONENTS_DEF.find(c => c.id === id)
+  if (!def) return res.status(404).json({ error: 'компонент не найден' })
+  if (!def.update) return res.status(400).json({ error: 'для этого компонента нет команды обновления' })
+  if (componentUpdates[id]?.state === 'running') return res.json({ ok: true, state: 'running' })
+  componentUpdates[id] = { state: 'running', log: '' }
+  execS(def.update, { timeout: def.updateTimeout || 900000, shell: '/bin/bash' })
+    .then(r => {
+      componentUpdates[id].state = 'done'
+      componentUpdates[id].log += (r?.stdout || '') + (r?.stderr || '') + '\n[обновление завершено]'
+    })
+    .catch(e => {
+      componentUpdates[id].state = 'error'
+      componentUpdates[id].log += (e?.stdout || '') + (e?.stderr || '') + `\n[ошибка] ${e?.message || ''}`
+    })
+  res.json({ ok: true, state: 'running' })
+})
+
+// GET /api/components/update/status?id=
+app.get('/api/components/update/status', (req, res) => {
+  const id = req.query.id || ''
+  const st = componentUpdates[id]
+  res.json({ id, state: st ? st.state : 'none', log: st ? st.log : '' })
+})
+
+// ---- Версии компонентов: установленная и последняя опубликованная ----
+// GitHub отдаёт 60 запросов в час на IP, а экран перечитывает версию при каждом
+// открытии — поэтому кэш на 10 минут. Сравнение версий — числовое по сегментам,
+// а не строковое: «1.37.10» должен быть новее «1.37.9».
+const latestVersionCache = new Map()
+function semverNewer(a, b) {
+  const pa = String(a || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0)
+  const pb = String(b || '').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0
+    if (x !== y) return x > y
+  }
+  return false
+}
+async function latestVaultwardenVersion() {
+  const hit = latestVersionCache.get('vaultwarden')
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.version
+  try {
+    const r = await fetch('https://api.github.com/repos/dani-garcia/vaultwarden/releases/latest', {
+      headers: { 'User-Agent': 'life-os', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!r.ok) return hit ? hit.version : null
+    const j = await r.json()
+    const v = String(j?.tag_name || '').replace(/^v/, '') || null
+    if (v) latestVersionCache.set('vaultwarden', { at: Date.now(), version: v })
+    return v
+  } catch {
+    // Сеть недоступна — показываем последнюю известную, но не выдумываем новую.
+    return hit ? hit.version : null
+  }
+}
+async function installedVaultwardenVersion() {
+  try {
+    const r = await execS('/opt/vaultwarden/vaultwarden --version 2>/dev/null | head -1', { shell: '/bin/bash' })
+    const m = String(r?.stdout || '').match(/(\d+\.\d+\.\d+)/)
+    return m ? m[1] : null
+  } catch { return null }
+}
+
+// GET /api/components/vaultwarden/version — что стоит и что доступно.
+app.get('/api/components/vaultwarden/version', auth.requireAdmin, async (_, res) => {
+  const [installed, latest] = await Promise.all([installedVaultwardenVersion(), latestVaultwardenVersion()])
+  let webVault = null
+  try {
+    webVault = JSON.parse(readFileSync('/opt/vaultwarden/web-vault/version.json', 'utf8'))?.version || null
+  } catch { /* нет файла — не показываем */ }
+  res.json({
+    id: 'vaultwarden',
+    installed,
+    latest,
+    webVault,
+    updateAvailable: !!(installed && latest && semverNewer(latest, installed)),
+    checkedAt: new Date().toISOString(),
+  })
 })
 
 // Состояние компонента из его СОБСТВЕННОГО CLI, а не «страница открылась или нет».

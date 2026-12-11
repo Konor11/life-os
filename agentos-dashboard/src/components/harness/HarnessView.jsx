@@ -235,7 +235,11 @@ export function HarnessView() {
 
   const update = async (id) => {
     try {
-      await fetch(`${API}/harness/update`,
+      // Компоненты (vaultwarden, n8n, …) обновляются своим эндпоинтом: у них
+      // команда update живёт в COMPONENTS_DEF, а не в списке движков.
+      const isComponent = components.some(c => c.id === id)
+      const ep = isComponent ? 'components' : 'harness'
+      await fetch(`${API}/${ep}/update`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) })
       setUpdating(id); setLogs(prev => ({ ...prev, [id]: 'обновление запущено...' }))
     } catch (e) { setError(e.message) }
