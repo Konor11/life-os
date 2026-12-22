@@ -230,7 +230,7 @@ const PROFILE_MODELS = {
 function safeResolve(p) {
   const abs = path.resolve(p || HOME_DIR)
   for (const d of DENY_PREFIXES) {
-    if (full === d || full.startsWith(d + '/')) return null
+    if (abs === d || abs.startsWith(d + '/')) return null
   }
   for (const root of ALLOWED_ROOTS) {
     if (abs === root || abs.startsWith(root + path.sep)) return abs
