@@ -24,11 +24,14 @@ import path from 'path'
 // и /etc/lifeos/install.conf). Раньше путь был захардкожен в /root: при установке из-под
 // обычного пользователя пароль панели оказывался в /root, недоступный владельцу.
 const HOME_DIR = (() => {
+  // Явное окружение (тестовый экземпляр, systemd Environment=) важнее файла установщика:
+  // иначе второй экземпляр под другим пользователем писал бы auth.json в чужой home.
+  if (process.env.LIFEOS_HOME) return process.env.LIFEOS_HOME
   try {
     const m = fs.readFileSync('/etc/lifeos/install.conf', 'utf8').match(/^LIFEOS_HOME=(.+)$/m)
     if (m) return m[1].trim()
   } catch {}
-  return process.env.LIFEOS_HOME || os.homedir()
+  return os.homedir()
 })()
 const AUTH_FILE = process.env.LIFEOS_AUTH_FILE || `${HOME_DIR}/.lifeos/auth.json`
 const SEEN_FILE = AUTH_FILE + '-created'
