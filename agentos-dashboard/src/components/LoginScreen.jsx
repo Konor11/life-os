@@ -157,7 +157,7 @@ export function LoginScreen({ onAuthenticated }) {
           </form>
 
           <p className="mt-5 pt-4 border-t border-border/70 text-[11px] text-text-muted leading-relaxed">
-            Пароль хранится только в виде хеша (scrypt) в файле <span className="font-mono">/root/.lifeos/auth.json</span>;
+            Пароль хранится только в виде хеша (scrypt) в файле <span className="font-mono">~/.lifeos/auth.json</span>;
             изменить его можно в разделе «Настройки → Безопасность».
           </p>
 

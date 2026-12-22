@@ -480,7 +480,7 @@ function SecuritySection() {
 
   return (
     <div className="space-y-6 max-w-2xl">
-      <Group title="Вход в панель" hint="Пароль хранится только как scrypt-хеш в /root/.lifeos/auth.json — восстановить его нельзя, только задать новый.">
+      <Group title="Вход в панель" hint="Пароль хранится только как scrypt-хеш в ~/.lifeos/auth.json — восстановить его нельзя, только задать новый.">
         <div className="space-y-2.5">
           <InfoRow label="Состояние" value={info ? (info.required ? 'включён' : 'выключен') : '—'} />
           <InfoRow label="Логин" value={info?.login || '—'} mono />
@@ -806,7 +806,7 @@ function SystemSection({ status }) {
       <DesktopDownloadsGroup />
       <Group title="Резервное копирование">
         <InfoRow label="Копии создаются" value="раз в сутки + при старте сервера" />
-        <InfoRow label="Где хранятся" value="/root/lifeos-backups" mono />
+        <InfoRow label="Где хранятся" value={status.backupDir || '—'} mono />
       </Group>
       <Group title="Профили агентов">
         <div className="flex flex-wrap gap-2 pt-1">
@@ -861,15 +861,15 @@ function DataSection({ status, components }) {
     <div className="space-y-6 max-w-2xl">
       <Group title="Где лежат данные">
         <InfoRow label="Каталог данных" value={status?.dataDir || '—'} mono />
-        <InfoRow label="Песочница файлов" value="/root, /tmp, /home" mono />
+        <InfoRow label="Песочница файлов" value={`${status?.home || '~'}, /tmp, /home`} mono />
         <p className="text-xs text-text-muted pt-2 leading-relaxed">
           Терминал и файловый менеджер работают только внутри песочницы. Учётные данные входа —
-          <code className="text-xs"> /root/.lifeos/auth.json</code> (в репозиторий не попадают).
+          <code className="text-xs"> ~/.lifeos/auth.json</code> (в репозиторий не попадают).
         </p>
       </Group>
-      <Group title="Резервные копии" hint="Раз в сутки данные складываются в /root/lifeos-backups, хранятся последние копии. Можно создать копию и вручную.">
+      <Group title="Резервные копии" hint="Раз в сутки данные складываются в папку копий, хранятся последние копии. Можно создать копию и вручную.">
         <div className="space-y-2">
-          <InfoRow label="Папка копий" value={backups?.dir || '/root/lifeos-backups'} mono />
+          <InfoRow label="Папка копий" value={backups?.dir || status?.backupDir || '—'} mono />
           <InfoRow label="Хранится копий" value={backups?.files?.length ?? '—'} />
           <InfoRow label="Последняя копия" value={backups?.last?.at ? new Date(backups.last.at).toLocaleString('ru-RU') : 'при старте сервера'} />
           <div className="flex items-center gap-2 pt-1">

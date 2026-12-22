@@ -213,14 +213,16 @@ echo "==> [2/6] dashboard: npm install"
 cd "$DIR/agentos-dashboard"
 npm install --no-audit --no-fund
 
-echo "==> [3/6] dashboard: production build + agent-definitions.json"
+echo "==> [3/6] dashboard: production build"
 NODE_OPTIONS="--max-old-space-size=4096" npm run build
 
-node --input-type=module -e "
-import { AGENT_DEFINITIONS } from 'file://$DIR/agentos-dashboard/src/config/agents/index.js';
-import fs from 'fs';
-fs.writeFileSync('$DIR/agentos-backend/agent-definitions.json', JSON.stringify(AGENT_DEFINITIONS, null, 2));
-console.log('agent-definitions.json:', AGENT_DEFINITIONS.length, 'agents');
+# agent-definitions.json — ЕДИНЫЙ источник определений движков (там же базовые записи
+# с baseEngine:true). Установщик его больше НЕ перегенерирует из
+# dashboard/src/config/agents/index.js: та регенерация затирала базовые движки.
+node -e "
+const fs = require('fs');
+const d = JSON.parse(fs.readFileSync('$DIR/agentos-backend/agent-definitions.json', 'utf8'));
+console.log('agent-definitions.json:', d.length, 'agents');
 "
 
 # ---------------------------------------------------------------- units ----
@@ -240,6 +242,7 @@ Wants=network-online.target
 Type=simple
 User=$LIFEOS_USER
 Environment=HOME=$LIFEOS_HOME
+Environment=LIFEOS_USER=$LIFEOS_USER
 Environment=LIFEOS_DIR=$LIFEOS_DIR
 ExecStart=$DIR/deploy/lifeos-stack.sh
 Restart=always
@@ -261,6 +264,23 @@ install -m 755 "$DIR/deploy/lifeos-domain" /usr/local/bin/lifeos-domain
 # работает не от root, и root-овые node_modules ей недоступны.
 chown -R "$LIFEOS_USER":"$LIFEOS_USER" "$DIR" 2>/dev/null || true
 [ -d "$LIFEOS_DIR" ] && chown -R "$LIFEOS_USER":"$LIFEOS_USER" "$LIFEOS_DIR" 2>/dev/null || true
+
+# Права для панели. Под обычным пользователем кнопки установки/обновления/удаления
+# компонентов управляют systemd, пишут юниты в /etc и ставят файлы в /opt — без sudo
+# они падали бы с permission denied. Даём владельцу панели NOPASSWD-sudo; backend зовёт
+# системные команды через `sudo -n` (см. SUDO/withShim в agentos-backend/server.js).
+if [ "$LIFEOS_USER" != "root" ]; then
+  cat > /etc/sudoers.d/lifeos <<SUDOERS
+# Life OS: владелец панели ($LIFEOS_USER) управляет службами и компонентами из веб-панели
+$LIFEOS_USER ALL=(ALL) NOPASSWD: ALL
+SUDOERS
+  chmod 440 /etc/sudoers.d/lifeos
+  if command -v visudo >/dev/null 2>&1; then
+    visudo -cf /etc/sudoers.d/lifeos >/dev/null 2>&1 || { echo "⚠ sudoers-файл не прошёл проверку — удаляю"; rm -f /etc/sudoers.d/lifeos; }
+  fi
+  # user-сервисы (hermes gateway) и systemd --user требуют linger
+  loginctl enable-linger "$LIFEOS_USER" 2>/dev/null || true
+fi
 
 systemctl daemon-reload
 
@@ -294,6 +314,7 @@ set -g escape-time 10
 set -g focus-events on
 set -g destroy-unattached off
 TMUXCONF
+chown "$LIFEOS_USER":"$LIFEOS_USER" "$LIFEOS_HOME/.lifeos-tmux.conf" 2>/dev/null || true
 
 cat > /etc/systemd/system/lifeos-tui.service <<UNIT
 [Unit]

@@ -60,7 +60,7 @@ async function herdrCli(args, { timeoutMs = 12000 } = {}) {
   const bin = herdrBin()
   if (!bin) return { ok: false, error: 'herdr не установлен' }
   return new Promise((resolve) => {
-    const p = spawn(bin, args, { env: { ...process.env, PATH: `/root/.local/bin:${process.env.PATH || ''}` } })
+    const p = spawn(bin, args, { env: { ...process.env, PATH: `${HOME}/.local/bin:${process.env.PATH || ''}` } })
     let out = '', err = ''
     const t = setTimeout(() => { try { p.kill('SIGKILL') } catch {} }, timeoutMs)
     p.stdout.on('data', (d) => { out += d })
@@ -92,7 +92,7 @@ export async function ensureSession(name, { cols = 120, rows = 40 } = {}) {
   let client
   try {
     client = pty.spawn(bin, ['session', 'attach', name],
-      { name: 'xterm-256color', cols, rows, cwd: '/root', env: { ...process.env, PATH: `/root/.local/bin:${process.env.PATH || ''}` } })
+      { name: 'xterm-256color', cols, rows, cwd: HOME, env: { ...process.env, PATH: `${HOME}/.local/bin:${process.env.PATH || ''}` } })
   } catch (e) { return { ok: false, error: `не удалось поднять сессию: ${e.message}` } }
   // Ждём сокет до 15 с: сервер стартует быстро, но на слабой машине — не мгновенно.
   const deadline = Date.now() + 15000
@@ -107,7 +107,7 @@ export async function ensureSession(name, { cols = 120, rows = 40 } = {}) {
 }
 
 // Запустить команду движка в первой панели сессии (shell-уровень).
-export async function runEngineInPane(name, cmdArgs, { env = {}, cwd = '/root' } = {}) {
+export async function runEngineInPane(name, cmdArgs, { env = {}, cwd = HOME } = {}) {
   const panes = (await herdrSessionUp(name)).panes || []
   const pane = panes.find((p) => p.focused) || panes[0]
   if (!pane) return { ok: false, error: 'в сессии herdr нет панелей' }

@@ -35,7 +35,7 @@ function FullscreenShell({ label, icon, height, children }) {
 }
 
 export function TerminalTab() {
-  const [cwd, setCwd] = useState('/root')
+  const [cwd, setCwd] = useState('')
   return (
     <FullscreenShell label="Terminal" icon="Terminal" height="calc(100dvh - 9rem)">
       <TerminalPanel cwd={cwd} onCwdChange={setCwd} />
@@ -44,7 +44,7 @@ export function TerminalTab() {
 }
 
 export function FilesTab() {
-  const [cwd, setCwd] = useState('/root')
+  const [cwd, setCwd] = useState('')
   return (
     <FullscreenShell label="Файловый менеджер" icon="Folder" height="calc(100dvh - 9rem)">
       <FileManagerPanel cwd={cwd} onCwdChange={setCwd} />

@@ -11,6 +11,7 @@ import {
 } from './ChatPanelEngines'
 import { AGENT_STATES, AGENT_STATE_LABELS, AGENT_STATE_COLORS, AGENT_STATE_BG, detectAgentState } from '../../config/agentStates'
 import { Icon } from '../Icons'
+import { useHome } from '../../lib/home'
 import { getAgentsByCategory, getAgentById } from '../../config/agents'
 
 // Лента сообщений из истории движка (адаптер: agentos-backend/transcript.py, пока умеет Hermes).
@@ -155,6 +156,9 @@ function getProfileColor(id) {
 }
 
 export function ChatPanel({ fullscreen = false }) {
+  // Дом владельца панели: opencode хранит проекты по абсолютному пути — под обычным
+  // пользователем это его home, а не /root.
+  const home = useHome()
   const containerRef = useRef(null)
   const termRef = useRef(null)
   const fitRef = useRef(null)
@@ -314,11 +318,12 @@ export function ChatPanel({ fullscreen = false }) {
             if (sessionData?.data?.id) {
               ocSessionId = sessionData.data.id
               setWebSessionId(sessionData.data.id)
-              // update seed with the REAL session id so the v2 SPA restores /root directly
+              // update seed with the REAL session id so the v2 SPA restores the project dir
               try {
+                const proj = home || '/root'
                 localStorage.setItem('opencode.global.dat:layout.page', JSON.stringify({
-                  lastProjectSession: { '/root': { directory: '/root', id: sessionData.data.id, at: Date.now() } },
-                  activeProject: '/root',
+                  lastProjectSession: { [proj]: { directory: proj, id: sessionData.data.id, at: Date.now() } },
+                  activeProject: proj,
                   activeWorkspace: undefined,
                   workspaceOrder: {},
                   workspaceName: {},

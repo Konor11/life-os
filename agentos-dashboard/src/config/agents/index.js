@@ -15,7 +15,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['claude', 'claude-code'], install: 'curl -fsSL https://claude.ai/install.sh | bash </dev/null' },
-    uninstall: 'npm uninstall -g @anthropic-ai/claude-code 2>/dev/null; rm -f /usr/local/bin/claude* $(command -v claude 2>/dev/null) /root/.local/bin/claude*; rm -rf /root/.claude /root/.config/claude /root/.local/share/claude'
+    uninstall: 'npm uninstall -g @anthropic-ai/claude-code 2>/dev/null; rm -f /usr/local/bin/claude* $(command -v claude 2>/dev/null) $HOME/.local/bin/claude*; rm -rf $HOME/.claude $HOME/.config/claude $HOME/.local/share/claude'
   },
   {
     id: 'codex',
@@ -29,7 +29,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['codex'], install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh </dev/null' },
-    uninstall: 'npm uninstall -g @openai/codex 2>/dev/null; rm -f /usr/local/bin/codex $(command -v codex 2>/dev/null); rm -rf /root/.codex /root/.local/share/codex /root/.cache/codex /root/.codex_auth.json'
+    uninstall: 'npm uninstall -g @openai/codex 2>/dev/null; rm -f /usr/local/bin/codex $(command -v codex 2>/dev/null); rm -rf $HOME/.codex $HOME/.local/share/codex $HOME/.cache/codex $HOME/.codex_auth.json'
   },
   {
     id: 'opencode',
@@ -43,7 +43,7 @@ export const AGENT_DEFINITIONS = [
       web: { cmd: 'opencode serve --port 4096 --hostname 0.0.0.0', port: 4096 }
     },
     detect: { bin: ['opencode'], install: 'curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh && bash /tmp/install-opencode.sh --no-modify-path </dev/null; rm -f /tmp/install-opencode.sh' },
-    uninstall: 'pkill -f "[o]pencode serve" 2>/dev/null; systemctl disable --now opencode-web 2>/dev/null; rm -f /etc/systemd/system/opencode-web.service; systemctl daemon-reload; rm -rf /root/.opencode /root/.config/opencode /root/.local/share/opencode /root/.cache/opencode /root/.opencode.json /tmp/start-web-opencode.sh; npm uninstall -g opencode-ai 2>/dev/null; rm -f /usr/local/bin/opencode /usr/bin/opencode /root/.local/bin/opencode 2>/dev/null',
+    uninstall: 'pkill -f "[o]pencode serve" 2>/dev/null; systemctl disable --now opencode-web 2>/dev/null; rm -f /etc/systemd/system/opencode-web.service; systemctl daemon-reload; rm -rf $HOME/.opencode $HOME/.config/opencode $HOME/.local/share/opencode $HOME/.cache/opencode $HOME/.opencode.json /tmp/start-web-opencode.sh; npm uninstall -g opencode-ai 2>/dev/null; rm -f /usr/local/bin/opencode /usr/bin/opencode $HOME/.local/bin/opencode 2>/dev/null',
     installOptions: { mode: 'both' }   // домен вводит пользователь (пример — в модалке)
   },
   {
@@ -58,7 +58,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['amp'], install: 'curl -fsSL https://ampcode.com/install.sh | sh </dev/null' },
-    uninstall: 'rm -f /usr/local/bin/amp $(command -v amp 2>/dev/null); rm -rf /root/.amp /root/.config/amp /root/.local/share/amp'
+    uninstall: 'rm -f /usr/local/bin/amp $(command -v amp 2>/dev/null); rm -rf $HOME/.amp $HOME/.config/amp $HOME/.local/share/amp'
   },
   {
     id: 'aider',
@@ -72,7 +72,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['aider'], install: 'pip install aider-chat' },
-    uninstall: 'pip uninstall -y aider-chat 2>/dev/null; rm -f /usr/local/bin/aider $(command -v aider 2>/dev/null); rm -rf /root/.aider*'
+    uninstall: 'pip uninstall -y aider-chat 2>/dev/null; rm -f /usr/local/bin/aider $(command -v aider 2>/dev/null); rm -rf $HOME/.aider*'
   },
   {
     id: 'cursor',
@@ -86,7 +86,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['cursor-agent', 'cursor'], install: 'curl -fsSL https://cursor.com/install.sh | sh </dev/null' },
-    uninstall: 'rm -f /usr/local/bin/cursor* $(command -v cursor 2>/dev/null); rm -rf /root/.cursor /root/.config/Cursor /root/.local/share/cursor'
+    uninstall: 'rm -f /usr/local/bin/cursor* $(command -v cursor 2>/dev/null); rm -rf $HOME/.cursor $HOME/.config/Cursor $HOME/.local/share/cursor'
   },
   {
     id: 'windsurf',
@@ -100,7 +100,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['windsurf'], install: 'curl -fsSL https://windsurf.com/install.sh | sh </dev/null' },
-    uninstall: 'rm -f /usr/local/bin/windsurf $(command -v windsurf 2>/dev/null); rm -rf /root/.windsurf /root/.config/Windsurf'
+    uninstall: 'rm -f /usr/local/bin/windsurf $(command -v windsurf 2>/dev/null); rm -rf $HOME/.windsurf $HOME/.config/Windsurf'
   },
   {
     id: 'groq',
@@ -128,7 +128,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['gemini'], install: 'npm install -g @google/gemini-cli' },
-    uninstall: 'npm uninstall -g @google/gemini-cli 2>/dev/null; rm -f /usr/local/bin/gemini $(command -v gemini 2>/dev/null); rm -rf /root/.gemini'
+    uninstall: 'npm uninstall -g @google/gemini-cli 2>/dev/null; rm -f /usr/local/bin/gemini $(command -v gemini 2>/dev/null); rm -rf $HOME/.gemini'
   },
   {
     id: 'copilot',
@@ -156,7 +156,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['devin'], install: 'curl -fsSL https://devin.ai/install.sh | sh </dev/null' },
-    uninstall: 'rm -f /usr/local/bin/devin $(command -v devin 2>/dev/null); rm -rf /root/.devin /root/.config/devin'
+    uninstall: 'rm -f /usr/local/bin/devin $(command -v devin 2>/dev/null); rm -rf $HOME/.devin $HOME/.config/devin'
   },
   {
     id: 'continue',
@@ -198,7 +198,7 @@ export const AGENT_DEFINITIONS = [
       web: { cmd: 'systemctl --user start openclaw-gateway', port: 18789 }
     },
     detect: { bin: ['openclaw'], install: 'curl -fsSL https://openclaw.ai/install.sh | bash </dev/null' },
-    uninstall: 'npm uninstall -g openclaw 2>/dev/null; rm -f /usr/local/bin/openclaw $(command -v openclaw 2>/dev/null); rm -rf /root/.openclaw /root/.config/openclaw /root/.local/share/openclaw'
+    uninstall: 'npm uninstall -g openclaw 2>/dev/null; rm -f /usr/local/bin/openclaw $(command -v openclaw 2>/dev/null); rm -rf $HOME/.openclaw $HOME/.config/openclaw $HOME/.local/share/openclaw'
   },
   {
     id: 'pi',
@@ -212,7 +212,7 @@ export const AGENT_DEFINITIONS = [
       web: null
     },
     detect: { bin: ['pi'], install: 'npm install -g @earendil-works/pi-coding-agent </dev/null' },
-    uninstall: 'npm uninstall -g @earendil-works/pi-coding-agent 2>/dev/null; rm -f /usr/local/bin/pi $(command -v pi 2>/dev/null); rm -rf /root/.pi /root/.config/pi /root/.local/share/pi'
+    uninstall: 'npm uninstall -g @earendil-works/pi-coding-agent 2>/dev/null; rm -f /usr/local/bin/pi $(command -v pi 2>/dev/null); rm -rf $HOME/.pi $HOME/.config/pi $HOME/.local/share/pi'
   },
   {
     id: 'deepseek',
@@ -226,7 +226,7 @@ export const AGENT_DEFINITIONS = [
       web: { cmd: 'dsh web --no-open --port 3080', port: 3080, publicPort: 3090 }
     },
     detect: { bin: ['dsh'], install: 'npm install -g @deepseek-ai/dsh' },
-    uninstall: 'rm -rf /root/.dsh /root/.deepseek-harness /root/.deepseek /root/.config/deepseek-harness /root/.local/share/deepseek-harness; npm uninstall -g @deepseek-ai/dsh 2>/dev/null; find /usr/local/lib/node_modules -maxdepth 1 -iname "*deepseek*" -exec rm -rf {} + 2>/dev/null; true'
+    uninstall: 'rm -rf $HOME/.dsh $HOME/.deepseek-harness $HOME/.deepseek $HOME/.config/deepseek-harness $HOME/.local/share/deepseek-harness; npm uninstall -g @deepseek-ai/dsh 2>/dev/null; find /usr/local/lib/node_modules -maxdepth 1 -iname "*deepseek*" -exec rm -rf {} + 2>/dev/null; true'
   },
 
   // ===== TERMINAL/UTILITY AGENTS =====
@@ -241,7 +241,7 @@ export const AGENT_DEFINITIONS = [
       tui: { cmd: 'hermes', args: ['chat', '-p', 'coordinator'] },
       web: { port: 9119 }   // origin берётся из /api/harnesses (домен, заданный при установке)
     },
-    detect: { bin: ['/usr/local/bin/hermes', '/root/.hermes/hermes-agent/.hermes/bin/hermes', '/usr/local/lib/hermes-agent/venv/bin/hermes'], install: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' },
+    detect: { bin: ['/usr/local/bin/hermes', '$HOME/.hermes/hermes-agent/.hermes/bin/hermes', '/usr/local/lib/hermes-agent/venv/bin/hermes'], install: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash' },
     uninstall: null,
     update: [
       "echo '[1/3] Обновление пакета hermes-agent (pip)...'",
@@ -309,7 +309,7 @@ export const AGENT_DEFINITIONS = [
       web: { port: 7080 }
     },
     detect: { cmd: 'test -f /etc/systemd/system/coder.service', install: 'curl -fsSL https://coder.com/install.sh | sh' },
-    uninstall: 'systemctl stop coder 2>/dev/null; systemctl disable coder 2>/dev/null; rm -f /etc/systemd/system/coder.service /usr/bin/coder /usr/local/bin/coder; systemctl daemon-reload; docker rm -f coder-db 2>/dev/null; rm -rf /root/coder-tpl /root/coder-dev; rm -f /root/coder.env /root/.coder-admin.env /root/.coder-db.env /root/.coder.token /root/.coder-cli.env'
+    uninstall: 'systemctl stop coder 2>/dev/null; systemctl disable coder 2>/dev/null; rm -f /etc/systemd/system/coder.service /usr/bin/coder /usr/local/bin/coder; systemctl daemon-reload; docker rm -f coder-db 2>/dev/null; rm -rf $HOME/coder-tpl $HOME/coder-dev; rm -f $HOME/coder.env $HOME/.coder-admin.env $HOME/.coder-db.env $HOME/.coder.token $HOME/.coder-cli.env'
   },
 
   // ===== LIFE OS DOMAIN AGENTS =====

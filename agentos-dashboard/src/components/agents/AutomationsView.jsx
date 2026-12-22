@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Icon } from '../Icons'
+import { useHome } from '../../lib/home'
 
 const API = '/api'
 const CRON_NAMESPACE = 'lifeos-agent-oracle'
@@ -40,6 +41,7 @@ const PRESETS = [
 ]
 
 export function AutomationsView() {
+  const home = useHome()
   const [automations, setAutomations] = useState([])
   const [status, setStatus] = useState('Загрузка...')
   const [busy, setBusy] = useState(null)
@@ -47,7 +49,7 @@ export function AutomationsView() {
   const list = async () => {
     try {
       // Hermes cron CLI: hermes cron list
-      const r = await fetch(`${API}/terminal`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ command: `hermes cron list --json 2>/dev/null || hermes cron list 2>/dev/null || echo '[]'`, cwd:'/root' }) })
+      const r = await fetch(`${API}/terminal`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ command: `hermes cron list --json 2>/dev/null || hermes cron list 2>/dev/null || echo '[]'`, cwd: home || undefined }) })
       const d = await r.json()
       setStatus(d.output?.trim().slice(0, 200) || 'нет расписаний')
       setAutomations([]) // управляем через presets; real state приходит в вывод.
@@ -72,10 +74,10 @@ export function AutomationsView() {
   }
 
   const createCron = async (p) => {
-    const env = `HERMES_HOME=/root`
+    const env = `HERMES_HOME=${home || '$HOME'}`
     const cmd = `export ${env} OPENROUTER_API_KEY=<<KEY_IN_ENV>>; hermes cron add --name '${p.id}' --schedule "${p.defaultCron}" --profile ${p.agent} --command "hermes -p ${p.agent} chat -q \\"${p.prompt.slice(0,80)}\\" --output-save-note" 2>&1 || echo 'cron add unsupported here'`
     try {
-      const r = await fetch(`${API}/terminal`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ command: cmd, cwd:'/root' }) })
+      const r = await fetch(`${API}/terminal`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ command: cmd, cwd: home || undefined }) })
       setStatus(r.output || 'ok')
     } catch (e) { setStatus(e.message) }
     list()

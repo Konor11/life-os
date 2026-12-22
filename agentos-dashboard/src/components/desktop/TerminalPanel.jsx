@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { TermKeypad } from './TermKeypad'
 import { Icon } from '../Icons'
+import { useHome } from '../../lib/home'
 
 // Настоящий интерактивный терминал.
 //
@@ -44,15 +45,17 @@ function readTermTheme() {
   }
 }
 
-const ROOTS = [
+// Быстрый переход: домашний каталог — тот, что вернул бэкенд (/api/status → home),
+// а не зашитый /root.
+const rootsFor = (home) => [
   { p: '/', label: '/ — корень' },
-  { p: '/root', label: '/root' },
-  { p: '/root/workspace', label: '/root/workspace' },
+  ...(home ? [{ p: home, label: home }, { p: `${home}/workspace`, label: `${home}/workspace` }] : []),
   { p: '/tmp', label: '/tmp' },
   { p: '/home', label: '/home' },
 ]
 
 export function TerminalPanel({ cwd, onCwdChange }) {
+  const home = useHome()
   const hostRef = useRef(null)
   const termRef = useRef(null)
   const wsRef = useRef(null)
@@ -62,13 +65,19 @@ export function TerminalPanel({ cwd, onCwdChange }) {
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('lifeos.shellSession')) || '__shell')
   const [allShells, setAllShells] = useState([])        // список для переключателя
   const [conn, setConn] = useState('idle')     // idle | connecting | live | closed
-  const [dir, setDir] = useState(cwd || '/root/workspace')
+  const [dir, setDir] = useState(cwd || '')
   const [fontSize, setFontSize] = useState(13)
   const [keypad, setKeypad] = useState(() => {
     try { return localStorage.getItem('lifeos.terminal.keypad') === '1' } catch { return false }
   })
   const [err, setErr] = useState('')
   
+
+  // Дом приехал после первого рендера — подставляем его как стартовый каталог,
+  // если пользователь ещё не выбрал другой. Настоящий путь затем сообщит OSC 7.
+  useEffect(() => {
+    if (!dir && home) setDir(`${home}/workspace`)
+  }, [home])
 
   const connect = useCallback((startCwd, fresh = false, sess = null) => {
     const term = termRef.current
@@ -86,7 +95,7 @@ export function TerminalPanel({ cwd, onCwdChange }) {
     if (sess && sess !== session) setSession(sess)
     const ws = new WebSocket(
       `${proto}://${location.host}/ws/shell` +
-      `?cwd=${encodeURIComponent(startCwd || '/root/workspace')}` +
+      `?cwd=${encodeURIComponent(startCwd || '')}` +
       `&cols=${term.cols || 80}&rows=${term.rows || 24}&theme=${mode}` +
       (fresh ? '&reset=1' : '') +
       (fresh ? '' : `&name=${encodeURIComponent(wantSess)}`)
@@ -113,7 +122,7 @@ export function TerminalPanel({ cwd, onCwdChange }) {
 
   // Каталог для первого подключения. Дальше он меняется только через `cd` внутри
   // сессии, поэтому в зависимостях эффекта его быть НЕ должно.
-  const initialCwd = useRef(cwd || '/root/workspace')
+  const initialCwd = useRef(cwd || '')
   // FitAddon нужен вне эффекта монтирования: им же пересчитывается сетка при смене кегля.
   const fitRef = useRef(null)
 
@@ -290,7 +299,7 @@ export function TerminalPanel({ cwd, onCwdChange }) {
           <select value={dir} onChange={e => go(e.target.value)}
             className="px-1.5 py-1 rounded border text-xs min-w-0 flex-1"
             style={{ color: 'rgb(var(--term-text))', borderColor: 'rgb(var(--term-border))', background: 'rgb(var(--term-bg))' }}>
-            {ROOTS.map(r => <option key={r.p} value={r.p}>{r.label}</option>)}
+            {rootsFor(home).map(r => <option key={r.p} value={r.p}>{r.label}</option>)}
           </select>
           {/* Кегль одним сегментом: три отдельные кнопки плюс число занимали ~130px и
               выдавливали остальное за экран телефона. */}

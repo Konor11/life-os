@@ -65,7 +65,7 @@ function hermesLaunch() {
 // for a profile that does not exist aborts the TUI, so only add it when it is real.
 function profileExists(name) {
   if (!name || name === 'default') return false
-  try { return existsSync(`/root/.hermes/profiles/${name}`) } catch { return false }
+  try { return existsSync(`${HOME}/.hermes/profiles/${name}`) } catch { return false }
 }
 
 // Engine registry: how to spawn each agent harness in a PTY.
@@ -81,18 +81,18 @@ const ENGINES = {
       }
       const args = [...launch.args, '--tui']
       if (profileExists(profile)) args.push('-p', profile)
-      return { cmd: launch.cmd, args, cwd: '/root' }
+      return { cmd: launch.cmd, args, cwd: HOME }
     },
   },
-  opencode: { build: (p) => ({ cmd: 'opencode', args: [], cwd: '/root' }), bin: 'opencode' },
-  codex: { build: (p) => ({ cmd: 'codex', args: [], cwd: '/root' }), bin: 'codex' },
-  claude: { build: (p) => ({ cmd: 'claude', args: [], cwd: '/root' }), bin: 'claude' },
-  pi: { build: (p) => ({ cmd: 'pi', args: [], cwd: '/root' }), bin: 'pi' },
-  openclaw: { build: (p) => ({ cmd: 'openclaw', args: [], cwd: '/root' }), bin: 'openclaw' },
+  opencode: { build: (p) => ({ cmd: 'opencode', args: [], cwd: HOME }), bin: 'opencode' },
+  codex: { build: (p) => ({ cmd: 'codex', args: [], cwd: HOME }), bin: 'codex' },
+  claude: { build: (p) => ({ cmd: 'claude', args: [], cwd: HOME }), bin: 'claude' },
+  pi: { build: (p) => ({ cmd: 'pi', args: [], cwd: HOME }), bin: 'pi' },
+  openclaw: { build: (p) => ({ cmd: 'openclaw', args: [], cwd: HOME }), bin: 'openclaw' },
   // gemini-cli: раньше его не было в ENGINES — движок ставился, но Chat-TUI не знал,
   // чем его запускать (WS подключался и умирал). Требует входа Google (OAuth) или
   // GEMINI_API_KEY — см. описание в «Установке компонентов».
-  'gemini-cli': { build: (p) => ({ cmd: 'gemini', args: [], cwd: '/root' }), bin: 'gemini' },
+  'gemini-cli': { build: (p) => ({ cmd: 'gemini', args: [], cwd: HOME }), bin: 'gemini' },
 }
 
 // ---- TUI session keep-alive (performance) ----
@@ -303,7 +303,7 @@ function parseTmuxName(name) {
 // такого профиля не выбрать, но tmux-сессия продолжает висеть и занимать место в дашборде.
 function profileExistsNow(profile) {
   if (!profile || profile === 'default') return true
-  try { return existsSync(`/root/.hermes/profiles/${profile}`) } catch { return false }
+  try { return existsSync(`${HOME}/.hermes/profiles/${profile}`) } catch { return false }
 }
 
 // Установлен ли движок. Hermes ищется по своему списку кандидатов, остальные — по бинарнику
@@ -516,7 +516,7 @@ export function attachTuiServer(app, server) {
     const ptyEnv = { ...process.env, TERM: 'xterm-256color', HERMES_PTY_HOST: 'dashboard',
       HERMES_TUI_THEME: hermesTheme,
       OPENROUTER_API_KEY: OPENROUTER_KEY,
-      PATH: `/root/.hermes/hermes-agent/.hermes/bin:/root/.hermes/bin:/root/.opencode/bin:/root/.codex/bin:/root/.claude/local/bin:/root/.openclaw/bin:/root/.dsh/bin:/root/.local/bin:${process.env.PATH || '/usr/local/bin:/usr/bin:/bin'}` }
+      PATH: `${HOME}/.hermes/hermes-agent/.hermes/bin:${HOME}/.hermes/bin:${HOME}/.opencode/bin:${HOME}/.codex/bin:${HOME}/.claude/local/bin:${HOME}/.openclaw/bin:${HOME}/.dsh/bin:${HOME}/.local/bin:${process.env.PATH || '/usr/local/bin:/usr/bin:/bin'}` }
     delete ptyEnv.HERMES_TUI_GATEWAY_URL
     delete ptyEnv.HERMES_TUI_SIDECAR_URL
 
@@ -555,7 +555,7 @@ export function attachTuiServer(app, server) {
             PATH: ptyEnv.PATH,
             ...(ptyEnv.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: ptyEnv.OPENROUTER_API_KEY } : {}),
           },
-          cwd: built.cwd || '/root',
+          cwd: built.cwd || HOME,
         })
         if (!run.ok) {
           ws.send(JSON.stringify({ type: 'exit', code: 1, error: `herdr: ${run.error}` }))
@@ -566,7 +566,7 @@ export function attachTuiServer(app, server) {
       let pty
       try {
         pty = spawn(herdrBin(), ['session', 'attach', hname],
-          { name: 'xterm-256color', cols: qcols, rows: qrows, cwd: '/root', env: ptyEnv })
+          { name: 'xterm-256color', cols: qcols, rows: qrows, cwd: HOME, env: ptyEnv })
       } catch (e) {
         console.error(`[tui] herdr attach failed engine=${engine}: ${e.message}`)
         ws.send(JSON.stringify({ type: 'exit', code: 1, error: e.message }))
@@ -608,7 +608,7 @@ export function attachTuiServer(app, server) {
         pty = spawn(tmuxPath,
           ['-L', TMUX_SOCKET, '-f', TMUX_CONF, 'new-session', '-A', '-s', tname,
             '-x', String(qcols), '-y', String(qrows), ...paneCmd],
-          { name: 'xterm-256color', cols: qcols, rows: qrows, cwd: built.cwd || '/root', env: ptyEnv })
+          { name: 'xterm-256color', cols: qcols, rows: qrows, cwd: built.cwd || HOME, env: ptyEnv })
       } catch (e) {
         console.error(`[tui] tmux spawn failed engine=${engine}: ${e.message}`)
         ws.send(JSON.stringify({ type: 'exit', code: 1, error: e.message }))
@@ -662,7 +662,7 @@ export function attachTuiServer(app, server) {
       syncOpencodeTheme(u.query.theme)
       let pty
       try {
-        pty = spawn(cmd, args, { name: 'xterm-256color', cols: qcols, rows: qrows, cwd: cwd || '/root', env: ptyEnv })
+        pty = spawn(cmd, args, { name: 'xterm-256color', cols: qcols, rows: qrows, cwd: cwd || HOME, env: ptyEnv })
       } catch (e) {
         console.error(`[tui] pty spawn failed engine=${engine}: ${e.message}`)
         ws.send(JSON.stringify({ type: 'exit', code: 1, error: e.message }))

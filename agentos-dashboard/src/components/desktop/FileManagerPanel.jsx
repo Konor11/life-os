@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Icon } from '../Icons'
+import { useHome } from '../../lib/home'
 
 const API = '/api'
 
 export function FileManagerPanel({ cwd, onCwdChange }) {
-  const [path, setPath] = useState(cwd || '/root')
+  const home = useHome()
+  const [path, setPath] = useState(cwd || '')
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -21,7 +23,8 @@ export function FileManagerPanel({ cwd, onCwdChange }) {
     setLoading(false)
   }
 
-  useEffect(() => { load(path) }, [])
+  // Стартуем с дома владельца панели (приходит с /api/status), а не с зашитого /root.
+  useEffect(() => { if (path || home) load(path || home) }, [home])
 
   const open = (e) => {
     const full = `${path}/${e.name}`.replace(/\/+/g,'/')
@@ -48,7 +51,7 @@ export function FileManagerPanel({ cwd, onCwdChange }) {
   return (
     <div className="flex flex-col h-full bg-bg-card rounded-xl overflow-hidden border border-border text-sm" style={{ minHeight: '320px' }}>
       <div className="flex items-center gap-2 px-3 py-2 bg-bg-elevated border-b border-border">
-        <button onClick={() => load('/root')} className="px-2 py-0.5 rounded hover:bg-border text-text-muted" title="Home">🖥</button>
+        <button onClick={() => load(home || '/')} className="px-2 py-0.5 rounded hover:bg-border text-text-muted" title="Home">🖥</button>
         <button onClick={goUp} className="px-2 py-0.5 rounded hover:bg-border text-text-muted" title="Up">↑</button>
         <span className="flex-1 text-xs text-text-muted truncate">{path}</span>
         <button onClick={() => load(path)} className="px-2 py-0.5 rounded hover:bg-border text-text-muted" title="Refresh">⟳</button>

@@ -30,7 +30,7 @@ export function N8nView() {
       {url === '' ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center text-sm text-text-muted" style={{ minHeight: 'calc(100dvh - 14rem)' }}>
           <span>Домен n8n не определён.</span>
-          <span className="text-xs">Установи n8n из панели — домен подставится автоматически, либо впиши его в <code>/root/.n8n-domain</code>.</span>
+          <span className="text-xs">Установи n8n из панели — домен подставится автоматически, либо задай его командой <code>lifeos-domain set n8n &lt;домен&gt;</code>.</span>
         </div>
       ) : url && (
         <iframe

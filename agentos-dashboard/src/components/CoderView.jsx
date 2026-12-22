@@ -30,7 +30,7 @@ export function CoderView() {
       {url === '' ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center text-sm text-text-muted" style={{ minHeight: 'calc(100dvh - 14rem)' }}>
           <span>Домен Coder не определён.</span>
-          <span className="text-xs">Установи Coder из панели — домен подставится автоматически, либо впиши его в <code>/root/.coder-domain</code>.</span>
+          <span className="text-xs">Установи Coder из панели — домен подставится автоматически, либо задай его командой <code>lifeos-domain set coder &lt;домен&gt;</code>.</span>
         </div>
       ) : url && (
         <iframe

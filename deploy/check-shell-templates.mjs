@@ -27,6 +27,8 @@ const src = fs.readFileSync(serverPath, 'utf8')
 const jsConsts = new Set([
   'NODE22_DIR', 'OMNIROUTE_HOME', 'NODE22_MAJOR_MIN', 'LIFEOS_DIR',
   'N8N_SERVICE', 'CODER_SERVICE',   // шаблоны systemd-юнитов, объявлены в server.js
+  // префиксы/пути для работы под обычным пользователем (объявлены в server.js):
+  'HOME_DIR', 'LIFEOS_USER', 'SUDO', 'PY', 'UID',
   '$',                               // идиома ${'$'} — подставляет в скрипт одинарный доллар
 ])
 

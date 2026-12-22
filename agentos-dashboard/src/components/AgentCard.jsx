@@ -283,7 +283,7 @@ function SystemCard({ status }) {
   const cpu = status?.cpuLoad?.[0]
   const cpuTxt = cpu == null ? '—' : Math.round(cpu * 10) / 10
   const rss = status?.mem?.rss ? Math.round(status.mem.rss / 1024 / 1024) : null
-  const profileData = status?.dataDir?.replace('/root/', '') || '—'
+  const profileData = status?.dataDir?.replace(`${status?.home || '/root'}/`, '') || '—'
   const profiles = status?.profiles?.length || 0
 
   return (

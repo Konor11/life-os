@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Icon } from './Icons'
+import { useHome } from '../lib/home'
 
 const triggerTypes = ['schedule', 'webhook', 'manual', 'event', 'email', 'file_watch']
 const actionTypes = ['http_request', 'run_script', 'send_email', 'create_task', 'send_notification', 'update_db', 'call_api']
@@ -388,6 +389,7 @@ function ActionRow({ action, index, onChange, onRemove }) {
 }
 
 function ActionConfig({ action, index, onChange }) {
+  const home = useHome()
   switch (action.type) {
     case 'http_request':
       return (
@@ -420,7 +422,7 @@ function ActionConfig({ action, index, onChange }) {
           </div>
           <div>
             <label className="block text-xs text-text-muted mb-1">Working Directory</label>
-            <input type="text" value={action.config?.cwd || '/root'} onChange={e => onChange({...action.config, cwd: e.target.value})} placeholder="/root" className="input" />
+            <input type="text" value={action.config?.cwd || home} onChange={e => onChange({...action.config, cwd: e.target.value})} placeholder={home || '~'} className="input" />
           </div>
         </div>
       )

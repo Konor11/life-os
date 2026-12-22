@@ -20,7 +20,7 @@ export function SystemStrip({ status = null }) {
         <Chip label="RAM" value={rss ? `${rss} МБ` : '—'} />
         <Chip label="Провайдер" value={status.openrouter === 'configured' ? 'OpenRouter ✓' : 'не настроен'} />
         <Chip label="Профили" value={`${status.profiles?.length || 0}`} />
-        <Chip label="Данные" value={`${status.dataDir?.replace('/root/', '') || '—'}`} />
+        <Chip label="Данные" value={`${status.dataDir?.replace(`${status.home || '/root'}/`, '') || '—'}`} />
       </div>
     </div>
   )

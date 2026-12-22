@@ -62,7 +62,7 @@
       ],
       "install": "curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh && bash /tmp/install-opencode.sh --no-modify-path </dev/null; rm -f /tmp/install-opencode.sh"
     },
-    "uninstall": "echo '[1/6] Остановка запущенных процессов opencode...'; pkill -f '[o]pencode serve' 2>/dev/null && echo '  процессы serve остановлены' || echo '  запущенных процессов нет'; pkill -9 -f '$HOME/\\\\.opencode/bin/[o]pencode' 2>/dev/null; echo '[2/6] Остановка сервиса opencode-web...'; systemctl disable --now opencode-web 2>/dev/null && echo '  сервис остановлен и убран из автозагрузки' || echo '  сервис не установлен'; rm -f /etc/systemd/system/opencode-web.service; systemctl daemon-reload 2>/dev/null; echo '  unit-файл удалён'; echo '[3/6] Удаление домена из Caddy...'; DOM=$(lifeos-domain get opencode 2>/dev/null || true); if [ -z \"$DOM\" ]; then echo '  домен не записан — из Caddy убирать нечего'; fi; cat > /tmp/caddy-rm.py <<'PY'\nimport sys\npath, dom = sys.argv[1], sys.argv[2]\nlines = open(path).read().split('\\n')\nout, i, removed = [], 0, 0\nwhile i < len(lines):\n    if '{' in lines[i] and lines[i].strip().startswith(dom):\n        depth = 0\n        while i < len(lines):\n            depth += lines[i].count('{') - lines[i].count('}')\n            i += 1\n            if depth <= 0: break\n        removed += 1\n        continue\n    out.append(lines[i]); i += 1\nopen(path, 'w').write('\\n'.join(out).rstrip('\\n') + '\\n')\nprint('  блок ' + dom + ' удалён' if removed else '  блок не найден (уже чисто)')\nPY\npython3 /tmp/caddy-rm.py '__CADDY_FILE__' \"$DOM\"; rm -f /tmp/caddy-rm.py; lifeos-domain del opencode 2>/dev/null || true; # пароль opencode жил в трёх местах — чистим единый env-файл, drop-in caddy и старый файл; rm -f $HOME/.lifeos/opencode.env /etc/systemd/system/caddy.service.d/lifeos-opencode.conf $HOME/.opencode-web-pass; systemctl daemon-reload 2>/dev/null || true; systemctl is-active --quiet caddy && systemctl restart caddy || true; echo '[4/6] Перезапуск caddy...'; __CADDY_RELOAD__; echo '[5/6] Удаление файлов opencode...'; rm -rf $HOME/.opencode $HOME/.config/opencode $HOME/.local/share/opencode $HOME/.cache/opencode $HOME/.opencode.json /tmp/start-web-opencode.sh; echo '  $HOME/.opencode, конфиги, кэш — удалены'; npm uninstall -g opencode-ai 2>/dev/null; rm -f /usr/local/bin/opencode /usr/bin/opencode $HOME/.local/bin/opencode 2>/dev/null; echo '[6/6] Проверка...'; command -v opencode >/dev/null 2>&1 && echo '  ВНИМАНИЕ: бинарник opencode всё ещё в PATH: '$(command -v opencode) || echo '  бинарник удалён — чисто'; pgrep -f '[o]pencode serve' >/dev/null 2>&1 && echo '  ВНИМАНИЕ: остались процессы serve' || echo '  процессы opencode отсутствуют'",
+    "uninstall": "echo '[1/6] Остановка запущенных процессов opencode...'; pkill -f '[o]pencode serve' 2>/dev/null && echo '  процессы serve остановлены' || echo '  запущенных процессов нет'; pkill -9 -f '$HOME/\\\\.opencode/bin/[o]pencode' 2>/dev/null; echo '[2/6] Остановка сервиса opencode-web...'; systemctl disable --now opencode-web 2>/dev/null && echo '  сервис остановлен и убран из автозагрузки' || echo '  сервис не установлен'; asroot rm -f /etc/systemd/system/opencode-web.service; systemctl daemon-reload 2>/dev/null; echo '  unit-файл удалён'; echo '[3/6] Удаление домена из Caddy...'; DOM=$(lifeos-domain get opencode 2>/dev/null || true); if [ -z \"$DOM\" ]; then echo '  домен не записан — из Caddy убирать нечего'; fi; cat > /tmp/caddy-rm.py <<'PY'\nimport sys\npath, dom = sys.argv[1], sys.argv[2]\nlines = open(path).read().split('\\n')\nout, i, removed = [], 0, 0\nwhile i < len(lines):\n    if '{' in lines[i] and lines[i].strip().startswith(dom):\n        depth = 0\n        while i < len(lines):\n            depth += lines[i].count('{') - lines[i].count('}')\n            i += 1\n            if depth <= 0: break\n        removed += 1\n        continue\n    out.append(lines[i]); i += 1\nopen(path, 'w').write('\\n'.join(out).rstrip('\\n') + '\\n')\nprint('  блок ' + dom + ' удалён' if removed else '  блок не найден (уже чисто)')\nPY\nasroot python3 /tmp/caddy-rm.py '__CADDY_FILE__' \"$DOM\"; rm -f /tmp/caddy-rm.py; lifeos-domain del opencode 2>/dev/null || true; # пароль opencode жил в трёх местах — чистим единый env-файл, drop-in caddy и старый файл; rm -f $HOME/.lifeos/opencode.env $HOME/.opencode-web-pass; asroot rm -f /etc/systemd/system/caddy.service.d/lifeos-opencode.conf; systemctl daemon-reload 2>/dev/null || true; systemctl is-active --quiet caddy && systemctl restart caddy || true; echo '[4/6] Перезапуск caddy...'; __CADDY_RELOAD__; echo '[5/6] Удаление файлов opencode...'; rm -rf $HOME/.opencode $HOME/.config/opencode $HOME/.local/share/opencode $HOME/.cache/opencode $HOME/.opencode.json /tmp/start-web-opencode.sh; echo '  $HOME/.opencode, конфиги, кэш — удалены'; npm uninstall -g opencode-ai 2>/dev/null; asroot rm -f /usr/local/bin/opencode /usr/bin/opencode 2>/dev/null; rm -f $HOME/.local/bin/opencode 2>/dev/null; echo '[6/6] Проверка...'; command -v opencode >/dev/null 2>&1 && echo '  ВНИМАНИЕ: бинарник opencode всё ещё в PATH: '$(command -v opencode) || echo '  бинарник удалён — чисто'; pgrep -f '[o]pencode serve' >/dev/null 2>&1 && echo '  ВНИМАНИЕ: остались процессы serve' || echo '  процессы opencode отсутствуют'",
     "installOptions": {
       "mode": "both",
       "domain": "oc.dktunnel.xyz"
@@ -234,7 +234,7 @@
       ],
       "install": "curl -fsSL https://claude.ai/install.sh | bash </dev/null"
     },
-    "uninstall": "npm uninstall -g @anthropic-ai/claude-code 2>/dev/null; rm -f /usr/local/bin/claude* $(command -v claude 2>/dev/null) /root/.local/bin/claude*; rm -rf /root/.claude /root/.config/claude /root/.local/share/claude",
+    "uninstall": "npm uninstall -g @anthropic-ai/claude-code 2>/dev/null; rm -f /usr/local/bin/claude* $(command -v claude 2>/dev/null) $HOME/.local/bin/claude*; rm -rf $HOME/.claude $HOME/.config/claude $HOME/.local/share/claude",
     "update": "claude update </dev/null || curl -fsSL https://claude.ai/install.sh | bash </dev/null"
   },
   {
@@ -259,7 +259,7 @@
       ],
       "install": "curl -sSL https://aka.ms/apm-unix | sh"
     },
-    "uninstall": "rm -f /usr/local/bin/amp $(command -v amp 2>/dev/null) /root/.local/bin/amp; rm -rf /root/.amp /root/.config/amp /root/.local/share/amp /root/.cache/amp",
+    "uninstall": "rm -f /usr/local/bin/amp $(command -v amp 2>/dev/null) $HOME/.local/bin/amp; rm -rf $HOME/.amp $HOME/.config/amp $HOME/.local/share/amp $HOME/.cache/amp",
     "update": "curl -fsSL https://ampcode.com/install.sh | sh </dev/null"
   },
   {
@@ -284,7 +284,7 @@
       ],
       "install": "curl -LsSf https://aider.chat/install.sh | sh"
     },
-    "uninstall": "rm -f /usr/local/bin/aider $(command -v aider 2>/dev/null) /root/.local/bin/aider; python3 -m pip uninstall -y aider-chat 2>/dev/null; rm -rf /root/.aider /root/.config/aider /root/.local/share/aider /root/.cache/aider /root/.aider*",
+    "uninstall": "rm -f /usr/local/bin/aider $(command -v aider 2>/dev/null) $HOME/.local/bin/aider; python3 -m pip uninstall -y aider-chat 2>/dev/null; rm -rf $HOME/.aider $HOME/.config/aider $HOME/.local/share/aider $HOME/.cache/aider $HOME/.aider*",
     "update": "python3 -m pip install --upgrade aider-chat"
   },
   {
@@ -310,7 +310,7 @@
       ],
       "install": "curl https://cursor.com/install -fsS | bash"
     },
-    "uninstall": "rm -f /usr/local/bin/cursor-agent $(command -v cursor-agent 2>/dev/null) /root/.local/bin/cursor-agent; rm -rf /root/.cursor /root/.config/Cursor /root/.local/share/cursor /root/.cache/cursor",
+    "uninstall": "rm -f /usr/local/bin/cursor-agent $(command -v cursor-agent 2>/dev/null) $HOME/.local/bin/cursor-agent; rm -rf $HOME/.cursor $HOME/.config/Cursor $HOME/.local/share/cursor $HOME/.cache/cursor",
     "update": "curl -fsSL https://cursor.com/install.sh | sh </dev/null"
   },
   {
@@ -336,7 +336,7 @@
       ],
       "install": "npm install -g @google/gemini-cli"
     },
-    "uninstall": "npm uninstall -g @google/gemini-cli 2>/dev/null; rm -f $(command -v gemini 2>/dev/null) /root/.local/bin/gemini; rm -rf /root/.gemini /root/.config/gemini /root/.cache/gemini",
+    "uninstall": "npm uninstall -g @google/gemini-cli 2>/dev/null; rm -f $(command -v gemini 2>/dev/null) $HOME/.local/bin/gemini; rm -rf $HOME/.gemini $HOME/.config/gemini $HOME/.cache/gemini",
     "update": "npm install -g @google/gemini-cli@latest"
   },
   {
@@ -364,7 +364,7 @@
       ],
       "install": "npm install -g @github/copilot"
     },
-    "uninstall": "npm uninstall -g @github/copilot 2>/dev/null; rm -f $(command -v copilot 2>/dev/null) /root/.local/bin/copilot; rm -rf /root/.copilot /root/.config/github-copilot /root/.local/share/github-copilot /root/.cache/github-copilot",
+    "uninstall": "npm uninstall -g @github/copilot 2>/dev/null; rm -f $(command -v copilot 2>/dev/null) $HOME/.local/bin/copilot; rm -rf $HOME/.copilot $HOME/.config/github-copilot $HOME/.local/share/github-copilot $HOME/.cache/github-copilot",
     "update": "gh extension upgrade copilot"
   },
   {
@@ -389,7 +389,7 @@
       ],
       "install": "curl -fsSL https://cli.devin.ai/install.sh | bash"
     },
-    "uninstall": "rm -f /usr/local/bin/devin $(command -v devin 2>/dev/null) /root/.local/bin/devin; rm -rf /root/.devin /root/.config/devin /root/.local/share/devin /root/.cache/devin",
+    "uninstall": "rm -f /usr/local/bin/devin $(command -v devin 2>/dev/null) $HOME/.local/bin/devin; rm -rf $HOME/.devin $HOME/.config/devin $HOME/.local/share/devin $HOME/.cache/devin",
     "update": "curl -fsSL https://devin.ai/install.sh | sh </dev/null"
   },
   {
@@ -414,7 +414,7 @@
       ],
       "install": "curl -fsSL https://raw.githubusercontent.com/continuedev/continue/main/extensions/cli/scripts/install.sh | bash"
     },
-    "uninstall": "rm -f /usr/local/bin/continue $(command -v continue 2>/dev/null) /root/.local/bin/continue; npm uninstall -g @continue/cli 2>/dev/null; rm -rf /root/.continue /root/.config/continue /root/.local/share/continue /root/.cache/continue",
+    "uninstall": "rm -f /usr/local/bin/continue $(command -v continue 2>/dev/null) $HOME/.local/bin/continue; npm uninstall -g @continue/cli 2>/dev/null; rm -rf $HOME/.continue $HOME/.config/continue $HOME/.local/share/continue $HOME/.cache/continue",
     "update": "npm install -g @continue/cli@latest"
   },
   {
@@ -439,7 +439,7 @@
       ],
       "install": "curl -fsSL https://raw.githubusercontent.com/superagent-ai/grok-cli/main/install.sh | bash"
     },
-    "uninstall": "rm -f /usr/local/bin/grok $(command -v grok 2>/dev/null) /root/.local/bin/grok; python3 -m pip uninstall -y grok-cli 2>/dev/null; rm -rf /root/.grok /root/.config/grok /root/.local/share/grok /root/.cache/grok",
+    "uninstall": "rm -f /usr/local/bin/grok $(command -v grok 2>/dev/null) $HOME/.local/bin/grok; python3 -m pip uninstall -y grok-cli 2>/dev/null; rm -rf $HOME/.grok $HOME/.config/grok $HOME/.local/share/grok $HOME/.cache/grok",
     "update": "python3 -m pip install --upgrade grok-cli"
   },
   {
@@ -534,7 +534,7 @@
       "cmd": "test -f /etc/systemd/system/coder.service",
       "install": "curl -fsSL https://coder.com/install.sh | sh"
     },
-    "uninstall": "systemctl stop coder 2>/dev/null; systemctl disable coder 2>/dev/null; rm -f /etc/systemd/system/coder.service /usr/bin/coder /usr/local/bin/coder; systemctl daemon-reload; docker rm -f coder-db 2>/dev/null; rm -rf /root/coder-tpl /root/coder-dev; rm -f /root/coder.env /root/.coder-admin.env /root/.coder-db.env /root/.coder.token /root/.coder-cli.env"
+    "uninstall": "systemctl stop coder 2>/dev/null; systemctl disable coder 2>/dev/null; rm -f /etc/systemd/system/coder.service /usr/bin/coder /usr/local/bin/coder; systemctl daemon-reload; docker rm -f coder-db 2>/dev/null; rm -rf $HOME/coder-tpl $HOME/coder-dev; rm -f $HOME/coder.env $HOME/.coder-admin.env $HOME/.coder-db.env $HOME/.coder.token $HOME/.coder-cli.env"
   },
   {
     "id": "planner",
@@ -865,6 +865,6 @@
       ],
       "install": "curl -fsSL https://herdr.dev/install.sh | sh"
     },
-    "uninstall": "rm -f /root/.local/bin/herdr"
+    "uninstall": "rm -f $HOME/.local/bin/herdr"
   }
 ]

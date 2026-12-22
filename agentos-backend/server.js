@@ -29,8 +29,32 @@ const INSTALL_CONF = (() => {
   } catch { return {} }
 })()
 const HOME_DIR = process.env.LIFEOS_HOME || INSTALL_CONF.LIFEOS_HOME || os.homedir() || '/root'
-const LIFEOS_USER = process.env.LIFEOS_USER || INSTALL_CONF.LIFEOS_USER || ''
+const LIFEOS_USER = process.env.LIFEOS_USER || INSTALL_CONF.LIFEOS_USER
+  || (() => { try { return os.userInfo().username } catch { return 'root' } })()
 const LIFEOS_DIR = process.env.LIFEOS_DIR || INSTALL_CONF.LIFEOS_DIR || `${HOME_DIR}/.lifeos`
+
+// root может всё сам; обычный пользователь системные команды зовёт через sudo -n.
+// Правило (NOPASSWD) пишет deploy/install.sh в /etc/sudoers.d/lifeos.
+const UID = (() => { try { return process.getuid() } catch { return 0 } })()
+const IS_ROOT = UID === 0
+const SUDO = IS_ROOT ? '' : 'sudo -n '
+// Шим для bash-скриптов: перехватывает только системные команды, чтобы не переписывать
+// каждую строку установщика. Под root — пусто, поведение прежнее.
+const SH_SUDO = IS_ROOT ? '' : [
+  'sudo() { command sudo -n "$@"; }',
+  'systemctl() { case " $* " in *" --user "*) command systemctl "$@" ;; *) command sudo -n systemctl "$@" ;; esac; }',
+  'apt-get() { command sudo -n apt-get "$@"; }',
+  'apt() { command sudo -n apt "$@"; }',
+  'docker() { command sudo -n docker "$@"; }',
+  'npm() { case " $* " in *" -g "*|*" --global "*) command sudo -n npm "$@" ;; *) command npm "$@" ;; esac; }',
+].join('\n')
+// asroot — для отдельных системных шагов в командах, которые заданы строкой в JSON
+// (там негде подставить ${SUDO}): под root — как есть, иначе sudo -n.
+const SH_BASE = 'asroot() { if [ "$(id -u)" = "0" ]; then "$@"; else sudo -n "$@"; fi; }'
+const SHIM = [SH_BASE, SH_SUDO].filter(Boolean).join('\n')
+const withShim = (cmd) => SHIM + '\n' + cmd
+// python3, правящий системный Caddyfile, под обычным пользователем — через sudo.
+const PY = `${SUDO}python3`
 
 // Переопределяется переменной окружения только для тестов на отдельном экземпляре (тест ролей,
 // экспорт/импорт): иначе проверка ходила бы по боевым данным и затирала их.
@@ -549,7 +573,7 @@ function agentExtraTokens(id) {
     try {
       // Coder admin credentials (owner) from the env file written at install time — the
       // email/domen are chosen per install, so nothing is hardcoded here.
-      const p = '/root/.coder-admin.env'
+      const p = `${HOME_DIR}/.coder-admin.env`
       if (!existsSync(p)) return []
       const envTxt = readFileSync(p, 'utf8')
       const get = (k) => { const m = envTxt.match(new RegExp(`^${k}=(.*)$`, 'm')); return m ? m[1].replace(/\r?$/,'') : null }
@@ -747,6 +771,15 @@ async function discoverHarnesses() {
 // Life OS installs Caddy natively (package + /etc/caddy/Caddyfile, `systemctl reload caddy`);
 // the remnawave host proxies through a Caddy *container*. Support both, otherwise
 // component/web domains silently fail to appear on a fresh Life OS server.
+// Caddyfile Remnawave-хоста (docker-caddy) — исторический путь в /root; после переезда
+// на обычного пользователя он может лежать в его home. Берём тот, что существует.
+function remnawaveCaddy() {
+  for (const p of ['/root/remnawave-admin/Caddyfile', `${HOME_DIR}/remnawave-admin/Caddyfile`]) {
+    if (existsSync(p)) return p
+  }
+  return `${HOME_DIR}/remnawave-admin/Caddyfile`
+}
+
 function caddyTarget() {
   if (existsSync('/etc/caddy/Caddyfile')) {
     // Перед перезагрузкой проверяем конфиг: раньше одна опечатка в Caddyfile (установка и удаление
@@ -758,12 +791,12 @@ function caddyTarget() {
       + `else echo 'ОШИБКА: конфиг caddy невалиден — caddy НЕ тронут, сайты работают на прежнем конфиге'; fi`
     return { file: '/etc/caddy/Caddyfile', reload: caddyReloadSafe }
   }
-  return { file: '/root/remnawave-admin/Caddyfile', reload: 'docker restart caddy >/dev/null 2>&1 || true' }
+  return { file: remnawaveCaddy(), reload: 'docker restart caddy >/dev/null 2>&1 || true' }
 }
 
 // Life OS base domain, as recorded by deploy/install.sh in the generated Caddyfile.
 function lifeosBaseDomain() {
-  for (const f of ['/etc/caddy/Caddyfile', '/root/remnawave-admin/Caddyfile']) {
+  for (const f of ['/etc/caddy/Caddyfile', remnawaveCaddy()]) {
     try {
       const m = readFileSync(f, 'utf8').match(/base domain:\s*(\S+)/)
       if (m) return m[1].toLowerCase()
@@ -798,7 +831,7 @@ function parentDomain(dom) {
 function cspAllowSnippet(domExpr = '"$DOM"') {
   const { file: caddyFile } = caddyTarget()
   return [
-    `python3 - ${domExpr} <<'PY'`,
+    `${PY} - ${domExpr} <<'PY'`,
     'import sys',
     `p = '${caddyFile}'`,
     'dom = (sys.argv[1] or "").strip()',
@@ -849,7 +882,7 @@ function componentDomainPrelude(id, port) {
     // the header holds the Life OS site domain (lifeos.example.com) — use its parent
     `if [ -z "$DOM" ]; then B="$(grep -oP 'base domain:\\s*\\K\\S+' ${caddyFile} 2>/dev/null | head -1)"; case "$B" in *.*.*) B="${'$'}{B#*.}";; esac; [ -n "$B" ] && DOM="${id}.$B"; fi`,
     `if [ -n "$DOM" ]; then lifeos-domain set ${id} "$DOM" >/dev/null; else echo '[warn] домен не определён — задай его в панели или через lifeos-domain set ${id} <домен>'; fi`,
-    "python3 - \"$DOM\" <<'PY'",
+    `${PY} - "$DOM" <<'PY'`,
     'import sys',
     `p = '${caddyFile}'`,
     `port = ${port}`,
@@ -1010,15 +1043,15 @@ function runLoggedPty(store, id, cmd, doneLabel, timeoutMs = 1800000, { screen: 
   store[id] = { state: 'running', log: '', interactive: true, pty: null }
   let term
   try {
-    term = ptySpawn('/bin/bash', ['-lc', cmd], {
-      name: 'xterm-256color', cols: PTY_COLS, rows: PTY_ROWS, cwd: '/root',
+    term = ptySpawn('/bin/bash', ['-lc', withShim(cmd)], {
+      name: 'xterm-256color', cols: PTY_COLS, rows: PTY_ROWS, cwd: HOME_DIR,
       env: {
         ...process.env,
         TERM: 'xterm-256color',
-        HOME: '/root',
+        HOME: HOME_DIR,
         // `hermes gateway install` writes a *user* service; systemd --user needs a bus.
-        XDG_RUNTIME_DIR: '/run/user/0',
-        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/0/bus',
+        XDG_RUNTIME_DIR: `/run/user/${UID}`,
+        DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${UID}/bus`,
       },
     })
   } catch (e) {
@@ -1060,14 +1093,14 @@ function buildHermesInstall({ mode = 'tui', domain = '', protection = 'basic', b
     // `hermes gateway install` writes a *user* systemd service; systemd --user needs a
     // session bus, otherwise the whole install ends with "Could not start the gateway
     // service" and a non-zero exit (which is how the first Life OS run failed).
-    'export XDG_RUNTIME_DIR=/run/user/0',
-    'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus',
+    `export XDG_RUNTIME_DIR=/run/user/${UID}`,
+    `export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${UID}/bus`,
     '[ -d "$XDG_RUNTIME_DIR" ] || { mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"; }',
-    'loginctl enable-linger root 2>/dev/null || true',
+    `${SUDO}loginctl enable-linger ${LIFEOS_USER} 2>/dev/null || true`,
     "echo '[1/3] Hermes: официальный инсталлятор (интерактивно — отвечай кнопками под логом)'",
     HERMES_INSTALL_CMD,
     // Safety net: if the user-scope service could not be started, install it system-wide.
-    "systemctl --user is-active hermes-gateway >/dev/null 2>&1 || hermes gateway install --if-missing 2>&1 || hermes gateway install --system --run-as-user root --no-start-on-login 2>&1 || echo '[warn] гейтвей не поднялся: hermes gateway install --system'",
+    `systemctl --user is-active hermes-gateway >/dev/null 2>&1 || hermes gateway install --if-missing 2>&1 || hermes gateway install --system --run-as-user ${LIFEOS_USER} --no-start-on-login 2>&1 || echo '[warn] гейтвей не поднялся: hermes gateway install --system'`,
   ]
   if (mode === 'tui') {
     lines.push("echo '[готово] Hermes установлен в режиме TUI'")
@@ -1118,7 +1151,7 @@ function buildHermesInstall({ mode = 'tui', domain = '', protection = 'basic', b
   }
   lines.push(
     "echo '[3/3] systemd-сервис dashboard + домен в Caddy'",
-    "cat > /etc/systemd/system/hermes-dashboard.service <<'UNIT'",
+    `cat <<'UNIT' | ${SUDO}tee /etc/systemd/system/hermes-dashboard.service >/dev/null`,
     '[Unit]',
     'Description=Hermes Dashboard (Life OS component)',
     'After=network-online.target',
@@ -1126,8 +1159,8 @@ function buildHermesInstall({ mode = 'tui', domain = '', protection = 'basic', b
     '',
     '[Service]',
     'Type=simple',
-    'User=root',
-    'Environment=HOME=/root',
+    `User=${LIFEOS_USER}`,
+    `Environment=HOME=${HOME_DIR}`,
     // The installer drops the CLI in ~/.hermes/hermes-agent/.hermes/bin (not always on a
     // login-shell PATH), so resolve the real binary and bake it into the unit.
     'ExecStart=__HERMES_BIN__ dashboard --host 0.0.0.0 --port 9119 --no-open',
@@ -1140,13 +1173,13 @@ function buildHermesInstall({ mode = 'tui', domain = '', protection = 'basic', b
     'HB="$(command -v hermes || true)"',
     '[ -x "$HB" ] || HB=$HOME/.hermes/hermes-agent/.hermes/bin/hermes',
     '[ -x "$HB" ] || HB=/usr/local/bin/hermes',
-    'sed -i "s|^ExecStart=.*|ExecStart=$HB dashboard --host 0.0.0.0 --port 9119 --no-open|" /etc/systemd/system/hermes-dashboard.service',
+    `${SUDO}sed -i "s|^ExecStart=.*|ExecStart=$HB dashboard --host 0.0.0.0 --port 9119 --no-open|" /etc/systemd/system/hermes-dashboard.service`,
     // Контроль: sed мог не найти строку (формат юнита изменился) — тогда дописываем свою.
     'grep -q "^ExecStart=$HB dashboard" /etc/systemd/system/hermes-dashboard.service || { sed -i "/^\[Service\]/a ExecStart=$HB dashboard --host 0.0.0.0 --port 9119 --no-open" /etc/systemd/system/hermes-dashboard.service; grep -q "^ExecStart=$HB dashboard" /etc/systemd/system/hermes-dashboard.service || { echo "[ОШИБКА] ExecStart не обновлён в юните"; exit 1; }; }',
     "echo \"[bin] dashboard запускается из $HB\"",
     'systemctl daemon-reload',
     'systemctl enable --now hermes-dashboard',
-    "python3 - <<'PY'",
+    `${PY} - <<'PY'`,
     'import re',
     `p='${caddyFile}'`,
     `dom='${dom}'`,
@@ -1173,8 +1206,8 @@ function buildHermesInstall({ mode = 'tui', domain = '', protection = 'basic', b
 function buildHermesUninstall() {
   const { file: caddyFile, reload: caddyReload } = caddyTarget()
   const lines = [
-    'export XDG_RUNTIME_DIR=/run/user/0',
-    'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus',
+    `export XDG_RUNTIME_DIR=/run/user/${UID}`,
+    `export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${UID}/bus`,
     "echo '[1/4] Останавливаю сервисы гейтвея и dashboard'",
     'systemctl --user disable --now hermes-gateway 2>/dev/null || true',
     'systemctl disable --now hermes-gateway 2>/dev/null || true',
@@ -1185,13 +1218,13 @@ function buildHermesUninstall() {
     'systemctl --user daemon-reload 2>/dev/null || true',
     "echo '[2/4] Убираю домен из Caddy'",
     'DOM="$(lifeos-domain get hermes 2>/dev/null || true)"; export DOM',
-    "python3 - <<'PY'",
+    `${PY} - <<'PY'`,
     'import os, re',
     'dom = os.environ.get("DOM", "").strip()',
     'if not dom:',
     '    print("домен не сохранён — пропускаю")',
     'else:',
-    `    for p in ["${caddyFile}", "/etc/caddy/Caddyfile", "/root/remnawave-admin/Caddyfile"]:`,
+    `    for p in ["${caddyFile}", "/etc/caddy/Caddyfile", "${remnawaveCaddy()}"]:`,
     '        if not os.path.exists(p):',
     '            continue',
     '        s = open(p).read()',
@@ -1245,8 +1278,8 @@ if (HERMES_DEF) HERMES_DEF.setupAvailable = true
 // was no way to open the wizard again from the panel.
 function buildHermesSetup() {
   return [
-    'export XDG_RUNTIME_DIR=/run/user/0',
-    'export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus',
+    `export XDG_RUNTIME_DIR=/run/user/${UID}`,
+    `export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${UID}/bus`,
     'HB="$(command -v hermes || true)"',
     'for c in /usr/local/bin/hermes $HOME/.hermes/hermes-agent/.hermes/bin/hermes $HOME/.hermes/bin/hermes; do [ -x "$c" ] && HB="$c" && break; done',
     'if [ -z "$HB" ]; then echo "Hermes не установлен — сначала установи движок"; exit 1; fi',
@@ -1285,7 +1318,7 @@ function runLogged(store, id, cmd, doneLabel, timeoutMs = 600000) {
     s.log += stripAnsi(chunk)
     if (s.log.length > LOG_CAP) s.log = s.log.slice(-LOG_CAP)
   }
-  const child = spawn('/bin/bash', ['-lc', cmd], { env: { ...process.env, TERM: 'xterm-256color' } })
+  const child = spawn('/bin/bash', ['-lc', withShim(cmd)], { env: { ...process.env, TERM: 'xterm-256color' } })
   child.stdout?.on('data', push)
   child.stderr?.on('data', push)
   const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {} }, timeoutMs)
@@ -1338,7 +1371,7 @@ app.post('/api/harness/install', async (req, res) => {
       '}',
       '. $HOME/.lifeos/opencode.env',
       'pw="$OPENCODE_PASSWORD"',
-      "cat > /etc/systemd/system/opencode-web.service <<UNIT",
+      `cat <<UNIT | ${SUDO}tee /etc/systemd/system/opencode-web.service >/dev/null`,
       '[Unit]',
       'Description=OpenCode Web UI (opencode serve)',
       'After=network.target',
@@ -1347,8 +1380,8 @@ app.post('/api/harness/install', async (req, res) => {
       'ExecStart=$HOME/.opencode/bin/opencode serve --port 4096 --hostname 127.0.0.1',
       'Restart=always',
       'RestartSec=3',
-      'User=root',
-      'Environment=HOME=/root',
+      `User=${LIFEOS_USER}`,
+      `Environment=HOME=${HOME_DIR}`,
       '# Пароль приходит из EnvironmentFile (см. $HOME/.lifeos/opencode.env), не из юнита.',
       'EnvironmentFile=$HOME/.lifeos/opencode.env',
       '',
@@ -1357,7 +1390,7 @@ app.post('/api/harness/install', async (req, res) => {
       'UNIT',
       'systemctl daemon-reload && systemctl enable --now opencode-web',
       '# caddy site block for the chosen domain',
-      "python3 - <<'PY'",
+      `${PY} - <<'PY'`,
       "import re",
       `p='${caddyFile}'`,
       "s=open(p).read()",
@@ -1385,8 +1418,8 @@ app.post('/api/harness/install', async (req, res) => {
       // Caddy должен ВИДЕТЬ OPENCODE_BASIC. Переменную даёт systemd из того же env-файла:
       // drop-in добавляет EnvironmentFile к caddy.service. Без этого в заголовок уехал бы
       // литерал {env.OPENCODE_BASIC} и сайт отдавал бы 401.
-      'mkdir -p /etc/systemd/system/caddy.service.d',
-      'printf "[Service]\\nEnvironmentFile=$HOME/.lifeos/opencode.env\\n" > /etc/systemd/system/caddy.service.d/lifeos-opencode.conf',
+      `${SUDO}mkdir -p /etc/systemd/system/caddy.service.d`,
+      `printf "[Service]\\nEnvironmentFile=$HOME/.lifeos/opencode.env\\n" | ${SUDO}tee /etc/systemd/system/caddy.service.d/lifeos-opencode.conf >/dev/null`,
       'systemctl daemon-reload',
       // reload перечитывает конфиг в ТОМ ЖЕ процессе — новые env так не появятся, нужен restart.
       'systemctl is-active --quiet caddy && systemctl restart caddy || true',
@@ -1414,9 +1447,23 @@ app.post('/api/harness/install', async (req, res) => {
     }
     const port = id === 'deepseek' ? 3080 : 18789
     const svc = id === 'deepseek' ? 'dsh-web' : 'openclaw-web'
+    // dsh web печатает одноразовый токен в лог и отдаёт 401 без него — поэтому под
+    // юнитом работает прокси (deploy/dsh-web-proxy.js), который ловит токен из stdout.
+    // Caddy ходит на порт прокси, а не напрямую в dsh.
+    const caddyPort = id === 'deepseek' ? 3081 : port
     const execStart = id === 'deepseek'
-      ? `/usr/bin/dsh web --no-open --port ${port} --host 127.0.0.1 --trusted-host ${dom}`
+      ? `/usr/bin/node ${LIFEOS_DIR}/dsh-web-proxy.js`
       : '/usr/bin/openclaw gateway run'
+    if (id === 'deepseek') {
+      // Прокси кладём в $LIFEOS_DIR (это каталог владельца панели — root не нужен).
+      try {
+        mkdirSync(LIFEOS_DIR, { recursive: true })
+        copyFileSync(path.join(__dirname, '..', 'deploy', 'dsh-web-proxy.js'), `${LIFEOS_DIR}/dsh-web-proxy.js`)
+        chmodSync(`${LIFEOS_DIR}/dsh-web-proxy.js`, 0o755)
+      } catch (e) {
+        console.log('[deepseek] не удалось разложить dsh-web-proxy.js:', e?.message || e)
+      }
+    }
     const { file: caddyFile, reload: caddyReload } = caddyTarget()
     // пароль в скрипт — через безопасное shell-экранирование; в конфиг caddy попадает
     // ТОЛЬКО bcrypt-хэш (там лишь [./A-Za-z0-9$]), сам пароль нигде не оседает
@@ -1425,7 +1472,7 @@ app.post('/api/harness/install', async (req, res) => {
       '# install',
       def.install,
       '# systemd web service',
-      `cat > /etc/systemd/system/${svc}.service <<UNIT`,
+      `cat <<UNIT | ${SUDO}tee /etc/systemd/system/${svc}.service >/dev/null`,
       '[Unit]',
       `Description=${id === 'deepseek' ? 'DeepSeek Harness Web UI (dsh web)' : 'OpenClaw Gateway (web UI)'}`,
       'After=network.target',
@@ -1434,8 +1481,9 @@ app.post('/api/harness/install', async (req, res) => {
       `ExecStart=${execStart}`,
       'Restart=always',
       'RestartSec=3',
-      'User=root',
-      'Environment=HOME=/root',
+      `User=${LIFEOS_USER}`,
+      `Environment=HOME=${HOME_DIR}`,
+      ...(id === 'deepseek' ? [`Environment=DSH_TRUSTED_HOST=${dom}`, 'Environment=DSH_PORT=3080', 'Environment=PROXY_PORT=3081'] : []),
       '',
       '[Install]',
       'WantedBy=multi-user.target',
@@ -1444,14 +1492,14 @@ app.post('/api/harness/install', async (req, res) => {
       '# caddy site + basic_auth',
       `PASS=${shq(pass)}`,
       'HASH=$(caddy hash-password --plaintext "$PASS")',
-      `python3 - "$HASH" <<'PY'`,
+      `${PY} - "$HASH" <<'PY'`,
       'import re, sys',
       'h = sys.argv[1]',
       `p = ${shq(caddyFile)}`,
       "s = open(p).read()",
       `dom = ${shq(dom)}`,
       `user = ${shq(user)}`,
-      `port = ${port}`,
+      `port = ${caddyPort}`,
       "block = dom + ' {\n    basic_auth {\n        ' + user + ' ' + h + '\n    }\n    reverse_proxy 127.0.0.1:' + str(port) + '\n}\n'",
       "if not re.search(r'(?m)^' + re.escape(dom) + r'\s*\{', s):",
       "    if s and not s.endswith('\n'): s += '\n'",
@@ -1574,15 +1622,15 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
+User=${LIFEOS_USER}
 Environment=N8N_RUNNERS_ENABLED=false
 Environment=N8N_HOST=127.0.0.1
 Environment=N8N_PORT=5678
 Environment=N8N_PROTOCOL=http
-EnvironmentFile=/root/.n8n.env
+EnvironmentFile=${HOME_DIR}/.n8n.env
 Environment=N8N_SECURE_COOKIE=false
 Environment=WEBHOOK_URL=http://127.0.0.1:5678/
-WorkingDirectory=/root
+WorkingDirectory=${HOME_DIR}
 ExecStart=/usr/local/bin/n8n start
 Restart=always
 RestartSec=5
@@ -1599,8 +1647,10 @@ Requires=docker.service
 
 [Service]
 Type=simple
+# Coder ходит в docker-сокет — под обычным пользователем прав на него нет, поэтому
+# служба остаётся root, а конфиг лежит в home владельца панели.
 User=root
-EnvironmentFile=/root/coder.env
+EnvironmentFile=${HOME_DIR}/coder.env
 ExecStart=/usr/bin/coder server
 Restart=always
 RestartSec=5
@@ -1613,7 +1663,7 @@ WantedBy=multi-user.target`
 // OmniRoute требует Node >= 22, а на сервере может быть 20. Ставим РЯДО (/opt/node22), не
 // трогая системный node: от него зависят другие компоненты и сам бэкенд Life OS.
 const NODE22_DIR = '/opt/node22'
-const OMNIROUTE_HOME = '/root/.omniroute'
+const OMNIROUTE_HOME = `${HOME_DIR}/.omniroute`
 
 // CLI-команды, которыми компонент сам рассказывает о себе (для /api/components/status).
 const COMPONENT_STATUS_CMD = {
@@ -1623,7 +1673,7 @@ const COMPONENT_STATUS_CMD = {
   // Код возврата здесь ВСЕГДА 0. execS бросает исключение на непустом коде, и пользователю
   // показывалось «Command failed» с текстом самой команды. Отсутствие CLI — это тоже 0:
   // пустое состояние, а не ошибка.
-  omniroute: 'B=""; [ -x /opt/node22/bin/omniroute ] && B=/opt/node22/bin/omniroute; [ -z "$B" ] && B="$(command -v omniroute 2>/dev/null || true)"; NB="/opt/node22/bin/node"; [ -x "$NB" ] || NB="$(command -v node)"; if [ -n "$B" ]; then DATA_DIR=/root/.omniroute "$NB" "$B" status 2>&1 || true; fi; exit 0',
+  omniroute: `B=""; [ -x /opt/node22/bin/omniroute ] && B=/opt/node22/bin/omniroute; [ -z "$B" ] && B="$(command -v omniroute 2>/dev/null || true)"; NB="/opt/node22/bin/node"; [ -x "$NB" ] || NB="$(command -v node)"; if [ -n "$B" ]; then DATA_DIR=${OMNIROUTE_HOME} "$NB" "$B" status 2>&1 || true; fi; exit 0`,
 }
 
 const COMPONENTS_DEF = [
@@ -1686,9 +1736,9 @@ if [ "$NEED22" = "1" ]; then
   echo "[node] нужен Node >= 22, ставлю рядом в ${NODE22_DIR} (системный node не трогаю)"
   VER="$(python3 -c "import json,urllib.request as u; v=json.load(u.urlopen('https://nodejs.org/dist/index.json')); print(next(x['version'] for x in v if x['version'].startswith('v22.')))")"
   echo "[node] беру $VER"
-  mkdir -p "${NODE22_DIR}"
+  ${SUDO}mkdir -p "${NODE22_DIR}"
   curl -fsSL "https://nodejs.org/dist/$VER/node-$VER-linux-x64.tar.xz" -o /tmp/node22.tar.xz
-  tar -xJf /tmp/node22.tar.xz -C "${NODE22_DIR}" --strip-components=1
+  ${SUDO}tar -xJf /tmp/node22.tar.xz -C "${NODE22_DIR}" --strip-components=1
   rm -f /tmp/node22.tar.xz
 fi
 NODE_BIN="${NODE22_DIR}/bin/node"
@@ -1702,7 +1752,7 @@ if [ -x "${NODE22_DIR}/bin/omniroute" ]; then
   echo "[omniroute] уже установлен"
 else
   echo "[omniroute] ставлю через npm (это надолго, минут 5–15)"
-  PATH="${NODE22_DIR}/bin:$PATH" "$NPM_BIN" install -g omniroute --no-fund --no-audit
+  ${SUDO}env PATH="${NODE22_DIR}/bin:$PATH" "$NPM_BIN" install -g omniroute --no-fund --no-audit
 fi
 # npm prefix -g здесь врёт: выдаёт /usr, хотя пакет уходит в /opt/node22/lib/node_modules.
 # Проверено на боевом сервере. Поэтому берём путь из симлинки npm-bin — она не врёт.
@@ -1733,19 +1783,19 @@ mkdir -p "${OMNIROUTE_HOME}"
 # ВНИМАНИЕ: в этом блоке нельзя писать фигурные скобки с долларом даже в КОММЕНТАРИЯХ —
 # весь литерал проходит через шаблонную строку JS, и неэкранированная подстановка
 # роняет backend при старте. Проверяется скриптом deploy/check-shell-templates.mjs.
-cat > /etc/systemd/system/omniroute.service <<UNIT
+cat <<UNIT | ${SUDO}tee /etc/systemd/system/omniroute.service >/dev/null
 [Unit]
 Description=OmniRoute — единый ИИ-шлюз (OpenAI-совместимый API + панель)
 After=network.target
 
 [Service]
 Type=simple
-User=root
+User=${LIFEOS_USER}
 Environment=PORT=20128
 Environment=HOST=127.0.0.1
 Environment=DATA_DIR=${OMNIROUTE_HOME}
 Environment=NODE_ENV=production
-WorkingDirectory=/root
+WorkingDirectory=${HOME_DIR}
 ExecStart=\${NODE_BIN} \${BIN_JS} --no-open
 # Restart=always у компонента «по требованию» противоречит самой идее: остановив шлюз
 # кнопкой, человек ожидает, что он и останется остановленным, а always в принципе может
@@ -1769,13 +1819,13 @@ for i in $(seq 1 30); do
 done
 if [ -n "\${COMPONENT_PASSWORD:-}" ]; then
   echo "[пароль] задаю пароль администратора OmniRoute…"
-  DATA_DIR=/root/.omniroute "$NODE_BIN" "$BIN_JS" setup --password "$COMPONENT_PASSWORD" --non-interactive 2>&1 | tail -6
+  DATA_DIR=${OMNIROUTE_HOME} "$NODE_BIN" "$BIN_JS" setup --password "$COMPONENT_PASSWORD" --non-interactive 2>&1 | tail -6
 else
   echo "[пароль] не задан — шлюз спросит его при первом входе"
 fi
 [ -n "$DOM" ] && echo "[omniroute] веб-интерфейс: https://$DOM"
 echo "[omniroute] готово. Первый вход: Dashboard → настрой пароль и подключи провайдера."`,
-    uninstall: `systemctl stop omniroute 2>/dev/null; systemctl disable omniroute 2>/dev/null; rm -f /etc/systemd/system/omniroute.service; systemctl daemon-reload; ${NODE22_DIR}/bin/npm uninstall -g omniroute 2>/dev/null; echo '[omniroute удалён] (данные ${OMNIROUTE_HOME} и Node 22 в ${NODE22_DIR} оставлены — они могут пригодиться другим компонентам)'`,
+    uninstall: `systemctl stop omniroute 2>/dev/null; systemctl disable omniroute 2>/dev/null; ${SUDO}rm -f /etc/systemd/system/omniroute.service; systemctl daemon-reload; ${SUDO}${NODE22_DIR}/bin/npm uninstall -g omniroute 2>/dev/null; echo '[omniroute удалён] (данные ${OMNIROUTE_HOME} и Node 22 в ${NODE22_DIR} оставлены — они могут пригодиться другим компонентам)'`,
     timeout: 1200000,
   },
   {
@@ -1790,27 +1840,27 @@ echo "[omniroute] готово. Первый вход: Dashboard → настр�
 set -e
 ${componentDomainPrelude('n8n', 5678).join('\n')}
 command -v n8n >/dev/null 2>&1 || npm install -g n8n
-if [ ! -f /root/.n8n.env ]; then
-  echo "N8N_ENCRYPTION_KEY=$(openssl rand -hex 24)" > /root/.n8n.env
-  echo "N8N_ENCRYPTION_KEY exists: /root/.n8n.env"
+if [ ! -f ${HOME_DIR}/.n8n.env ]; then
+  echo "N8N_ENCRYPTION_KEY=$(openssl rand -hex 24)" > ${HOME_DIR}/.n8n.env
+  echo "N8N_ENCRYPTION_KEY exists: ${HOME_DIR}/.n8n.env"
 fi
-cat > /etc/systemd/system/n8n.service <<'UNIT'
+cat <<'UNIT' | ${SUDO}tee /etc/systemd/system/n8n.service >/dev/null
 ${N8N_SERVICE}
 UNIT
 # Правка юнита без sed-хрупкости: строка есть → заменяем; нет → дописываем в [Service].
 [ -n "$DOM" ] && {
   U=/etc/systemd/system/n8n.service
   if grep -q '^Environment=WEBHOOK_URL=' "$U" 2>/dev/null; then
-    sed -i "s|^Environment=WEBHOOK_URL=.*|Environment=WEBHOOK_URL=https://$DOM/|" "$U"
+    ${SUDO}sed -i "s|^Environment=WEBHOOK_URL=.*|Environment=WEBHOOK_URL=https://$DOM/|" "$U"
   else
-    sed -i "/^\[Service\]/a Environment=WEBHOOK_URL=https://$DOM/" "$U"
+    ${SUDO}sed -i "/^\[Service\]/a Environment=WEBHOOK_URL=https://$DOM/" "$U"
   fi
   grep -q "^Environment=WEBHOOK_URL=https://$DOM/$" "$U" || { echo '[ОШИБКА] WEBHOOK_URL не записан в юнит n8n'; exit 1; }
 }
 systemctl daemon-reload
 systemctl enable --now n8n
 echo "[n8n установлен и запущен]${'$'}{DOM:+ — https://\$DOM}"`,
-    uninstall: `systemctl stop n8n 2>/dev/null; systemctl disable n8n 2>/dev/null; rm -f /etc/systemd/system/n8n.service; systemctl daemon-reload; npm uninstall -g n8n 2>/dev/null; echo '[n8n удалён] (данные ~/.n8n сохранены)'`,
+    uninstall: `systemctl stop n8n 2>/dev/null; systemctl disable n8n 2>/dev/null; ${SUDO}rm -f /etc/systemd/system/n8n.service; systemctl daemon-reload; npm uninstall -g n8n 2>/dev/null; echo '[n8n удалён] (данные ~/.n8n сохранены)'`,
     timeout: 900000,
   },
   {
@@ -1856,14 +1906,14 @@ chmod +x "$TMPD/die"
 SRC_BIN="$(find "$TMPD" -maxdepth 4 -type f -name vaultwarden | head -1)"
 [ -n "$SRC_BIN" ] || { echo "[ошибка] в образе нет бинарника vaultwarden"; exit 1; }
 
-mkdir -p "$INSTALL_DIR" "$DATA_DIR"
-install -m 0755 "$SRC_BIN" "$INSTALL_DIR/vaultwarden"
+${SUDO}mkdir -p "$INSTALL_DIR" "$DATA_DIR"
+${SUDO}install -m 0755 "$SRC_BIN" "$INSTALL_DIR/vaultwarden"
 
 # Веб-морда лежит в образе рядом с бинарником и нужна для входа из браузера.
 SRC_VAULT="$(dirname "$SRC_BIN")/web-vault"
 if [ -d "$SRC_VAULT" ]; then
-  rm -rf "$INSTALL_DIR/web-vault"
-  cp -a "$SRC_VAULT" "$INSTALL_DIR/web-vault"
+  ${SUDO}rm -rf "$INSTALL_DIR/web-vault"
+  ${SUDO}cp -a "$SRC_VAULT" "$INSTALL_DIR/web-vault"
   echo "[веб-морда] скопирована в $INSTALL_DIR/web-vault"
 else
   echo "[веб-морда] в образе не найдена — будет использована встроенная"
@@ -1902,10 +1952,10 @@ ENV_FILE=/etc/vaultwarden.env
   # из диалога: у Vaultwarden нет пароля администратора, только токен выше.
   # После регистрации выключи одной командой — команда напечатана в конце установки.
   echo "SIGNUPS_ALLOWED=true"
-} > "$ENV_FILE"
-chmod 600 "$ENV_FILE"
+} | ${SUDO}tee "$ENV_FILE" >/dev/null
+${SUDO}chmod 600 "$ENV_FILE"
 
-cat > /etc/systemd/system/vaultwarden.service <<UNIT
+cat <<UNIT | ${SUDO}tee /etc/systemd/system/vaultwarden.service >/dev/null
 [Unit]
 Description=Vaultwarden (менеджер паролей, совместим с Bitwarden)
 After=network-online.target
@@ -1918,8 +1968,8 @@ WorkingDirectory=$DATA_DIR
 ExecStart=$INSTALL_DIR/vaultwarden
 Restart=on-failure
 RestartSec=5
-# Запуск от root — по решению владельца сервера, как и остальные компоненты.
-User=root
+# Служба работает от владельца панели: данные хранилища лежат в его home.
+User=${LIFEOS_USER}
 
 [Install]
 WantedBy=multi-user.target
@@ -1967,19 +2017,19 @@ echo "[проверка] новый бинарник отвечает: $NEW"
 
 # Один слот бэкапа (предыдущая версия) — достаточно для отката, копии не копятся.
 BK="$INSTALL_DIR/backup-prev"
-rm -rf "$BK"; mkdir -p "$BK"
-cp -a "$BIN" "$BK/vaultwarden"
-[ -d "$INSTALL_DIR/web-vault" ] && cp -a "$INSTALL_DIR/web-vault" "$BK/web-vault"
-echo "$CUR" > "$BK/version"
+${SUDO}rm -rf "$BK"; ${SUDO}mkdir -p "$BK"
+${SUDO}cp -a "$BIN" "$BK/vaultwarden"
+[ -d "$INSTALL_DIR/web-vault" ] && ${SUDO}cp -a "$INSTALL_DIR/web-vault" "$BK/web-vault"
+echo "$CUR" | ${SUDO}tee "$BK/version" >/dev/null
 
 WAS_ACTIVE="$(systemctl is-active vaultwarden.service 2>/dev/null || true)"
 systemctl stop vaultwarden.service 2>/dev/null || true
 
-install -m 0755 "$SRC_BIN" "$INSTALL_DIR/vaultwarden"
+${SUDO}install -m 0755 "$SRC_BIN" "$INSTALL_DIR/vaultwarden"
 SRC_VAULT="$(dirname "$SRC_BIN")/web-vault"
 if [ -d "$SRC_VAULT" ]; then
-  rm -rf "$INSTALL_DIR/web-vault"
-  cp -a "$SRC_VAULT" "$INSTALL_DIR/web-vault"
+  ${SUDO}rm -rf "$INSTALL_DIR/web-vault"
+  ${SUDO}cp -a "$SRC_VAULT" "$INSTALL_DIR/web-vault"
   echo "[веб-морда] обновлена: $(cat "$INSTALL_DIR/web-vault/version.json" 2>/dev/null || echo 'версия неизвестна')"
 fi
 
@@ -1996,8 +2046,8 @@ done
 if [ "$CODE" != "200" ]; then
   echo "[ошибка] после обновления служба не отвечает (код: \${CODE:-нет}) — откат на $CUR"
   systemctl stop vaultwarden.service 2>/dev/null || true
-  install -m 0755 "$BK/vaultwarden" "$INSTALL_DIR/vaultwarden"
-  if [ -d "$BK/web-vault" ]; then rm -rf "$INSTALL_DIR/web-vault"; cp -a "$BK/web-vault" "$INSTALL_DIR/web-vault"; fi
+  ${SUDO}install -m 0755 "$BK/vaultwarden" "$INSTALL_DIR/vaultwarden"
+  if [ -d "$BK/web-vault" ]; then ${SUDO}rm -rf "$INSTALL_DIR/web-vault"; ${SUDO}cp -a "$BK/web-vault" "$INSTALL_DIR/web-vault"; fi
   systemctl start vaultwarden.service 2>/dev/null || true
   sleep 3
   echo "[откат] вернулись на $CUR"
@@ -2016,9 +2066,9 @@ echo "[готово] Vaultwarden $CUR → $TAG"
     // Удаление компонента НЕ трогает хранилище: там лежат пароли и ключи.
     uninstall: `systemctl stop vaultwarden.service 2>/dev/null || true
 systemctl disable vaultwarden.service 2>/dev/null || true
-rm -f /etc/systemd/system/vaultwarden.service
+${SUDO}rm -f /etc/systemd/system/vaultwarden.service
 systemctl daemon-reload
-rm -rf /opt/vaultwarden
+${SUDO}rm -rf /opt/vaultwarden
 echo '[vaultwarden удалён] ХРАНИЛИЩЕ СОХРАНЕНО: $HOME/vaultwarden-data — пароли и ключи целы'
 echo '[токен админки] $HOME/.vaultwarden-admin-token — тоже на месте'`,
     timeout: 1200000,
@@ -2032,39 +2082,39 @@ echo '[токен админки] $HOME/.vaultwarden-admin-token — тоже н
     install: `
 set -e
 ${componentDomainPrelude('coder', 7080).join('\n')}
-command -v coder >/dev/null 2>&1 || curl -fsSL https://coder.com/install.sh | sh
-if [ ! -f /root/.coder-db.env ]; then
-  echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > /root/.coder-db.env
+command -v coder >/dev/null 2>&1 || curl -fsSL https://coder.com/install.sh | ${SUDO}sh
+if [ ! -f ${HOME_DIR}/.coder-db.env ]; then
+  echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > ${HOME_DIR}/.coder-db.env
 fi
-PGPW=$(grep -oP 'POSTGRES_PASSWORD=\\K.*' /root/.coder-db.env)
+PGPW=$(grep -oP 'POSTGRES_PASSWORD=\\K.*' ${HOME_DIR}/.coder-db.env)
 docker ps -a --format '{{.Names}}' | grep -qx coder-db || \\
   docker run -d --name coder-db --restart always \\
     -e POSTGRES_USER=coder -e POSTGRES_PASSWORD="$PGPW" -e POSTGRES_DB=coder \\
     -p 127.0.0.1:5433:5432 -v coder-db-data:/var/lib/postgresql/data postgres:16-alpine
-if [ ! -f /root/coder.env ]; then
-  cat > /root/coder.env <<ENVEOF
+if [ ! -f ${HOME_DIR}/coder.env ]; then
+  cat > ${HOME_DIR}/coder.env <<ENVEOF
 CODER_PG_CONNECTION_URL=postgres://coder:\${PGPW}@127.0.0.1:5433/coder?sslmode=disable
 CODER_ACCESS_URL=https://$DOM
 CODER_ADDRESS=0.0.0.0:7080
 CODER_TELEMETRY_ENABLE=false
 ENVEOF
 fi
-cat > /etc/systemd/system/coder.service <<'UNIT'
+cat <<'UNIT' | ${SUDO}tee /etc/systemd/system/coder.service >/dev/null
 ${CODER_SERVICE}
 UNIT
 systemctl daemon-reload
 systemctl enable --now coder
 sleep 6
-if [ ! -f /root/.coder-admin.env ]; then
+if [ ! -f ${HOME_DIR}/.coder-admin.env ]; then
   PW="Code-$(openssl rand -hex 8)-Aa1"
   curl -sf -X POST http://127.0.0.1:7080/api/v2/users/first \\
     -H 'Content-Type: application/json' \\
     -d "{\\\"username\\\":\\\"coderadmin\\\",\\\"email\\\":\\\"coder@$DOM\\\",\\\"password\\\":\\\"$PW\\\"}" \\
     || echo '[warn] first user not created (maybe exists)'
-  printf 'ADMIN_USER=coderadmin\\nADMIN_EMAIL=coder@%s\\nADMIN_PW=%s\\n' "$DOM" "$PW" > /root/.coder-admin.env
+  printf 'ADMIN_USER=coderadmin\\nADMIN_EMAIL=coder@%s\\nADMIN_PW=%s\\n' "$DOM" "$PW" > ${HOME_DIR}/.coder-admin.env
 fi
-echo "[Coder установлен и запущен] Логин: coder@$DOM, пароль в /root/.coder-admin.env (вкладка Ключи → Coder)"`,
-    uninstall: `systemctl stop coder 2>/dev/null; systemctl disable coder 2>/dev/null; rm -f /etc/systemd/system/coder.service /usr/bin/coder /usr/local/bin/coder; systemctl daemon-reload; docker rm -f coder-db 2>/dev/null; rm -rf /root/coder-tpl /root/coder-dev; rm -f /root/coder.env /root/.coder-admin.env /root/.coder-db.env /root/.coder.token /root/.coder-cli.env; echo '[Coder удалён]'`,
+echo "[Coder установлен и запущен] Логин: coder@$DOM, пароль в ${HOME_DIR}/.coder-admin.env (вкладка Ключи → Coder)"`,
+    uninstall: `systemctl stop coder 2>/dev/null; systemctl disable coder 2>/dev/null; ${SUDO}rm -f /etc/systemd/system/coder.service /usr/bin/coder /usr/local/bin/coder; systemctl daemon-reload; docker rm -f coder-db 2>/dev/null; rm -rf ${HOME_DIR}/coder-tpl ${HOME_DIR}/coder-dev; rm -f ${HOME_DIR}/coder.env ${HOME_DIR}/.coder-admin.env ${HOME_DIR}/.coder-db.env ${HOME_DIR}/.coder.token ${HOME_DIR}/.coder-cli.env; echo '[Coder удалён]'`,
     timeout: 900000,
   },
 ]
@@ -2299,7 +2349,7 @@ app.post('/api/tools/install', async (req, res) => {
   const a = ORCA_AGENTS.find(x => x.id === id && x.category === 'utility')
   if (!a || !a.detect?.install) return res.status(400).json({ error: 'неизвестная утилита' })
   try {
-    const { stdout } = await execP('/bin/bash', ['-c', a.detect.install], { timeout: 900000, maxBuffer: 8 * 1024 * 1024 })
+    const { stdout } = await execP('/bin/bash', ['-c', withShim(a.detect.install)], { timeout: 900000, maxBuffer: 8 * 1024 * 1024 })
     res.json({ ok: true, detail: (stdout || '').trim().split('\n').slice(-3).join(' | ') })
   } catch (e) {
     res.status(500).json({ ok: false, error: e.stderr?.slice(-300) || e.message })
@@ -2312,7 +2362,7 @@ app.post('/api/tools/uninstall', async (req, res) => {
   if (a.noUninstall) return res.status(409).json({ error: 'удаление запрещено: утилита держит живые сессии' })
   if (!a.uninstall) return res.status(400).json({ error: 'команда удаления не задана' })
   try {
-    await execP('/bin/bash', ['-c', a.uninstall], { timeout: 120000, maxBuffer: 8 * 1024 * 1024 })
+    await execP('/bin/bash', ['-c', withShim(a.uninstall)], { timeout: 120000, maxBuffer: 8 * 1024 * 1024 })
     res.json({ ok: true })
   } catch (e) {
     res.status(500).json({ ok: false, error: e.stderr?.slice(-300) || e.message })
@@ -2327,7 +2377,7 @@ app.post('/api/tools/uninstall', async (req, res) => {
 // домене иначе заводит аккаунт кто угодно. Раньше это была ручная правка env-файла
 // через терминал — забыть можно было легко.
 const VW_ENV = '/etc/vaultwarden.env'
-const VW_ENV_LEGACY = '/root/.vaultwarden.env'
+const VW_ENV_LEGACY = `${HOME_DIR}/.vaultwarden.env`
 // Старые установки держали env в /root/.vaultwarden.env — читаем его, пока файл
 // не перенесён в /etc (перенос делает deploy/install.sh и миграция при обновлении).
 const vwEnvPath = () => (existsSync(VW_ENV) ? VW_ENV : (existsSync(VW_ENV_LEGACY) ? VW_ENV_LEGACY : VW_ENV))
@@ -2359,8 +2409,17 @@ app.post('/api/components/vaultwarden/signups', auth.requireAdmin, async (req, r
     if (updated === s && !new RegExp(`^SIGNUPS_ALLOWED=${enabled}$`, 'm').test(s)) {
       return res.status(500).json({ error: 'в env-файле не найдена строка SIGNUPS_ALLOWED=true|false — правь вручную: ' + vwEnvPath() })
     }
-    writeFileSync(vwEnvPath(), updated, { mode: 0o600 })
-    await execS('systemctl restart vaultwarden.service', { shell: '/bin/bash', timeout: 60000 })
+    // /etc/vaultwarden.env принадлежит root: под обычным пользователем пишем через
+    // временный файл и sudo install (иначе EACCES). Под root — тот же путь, без sudo.
+    const envPath = vwEnvPath()
+    const tmp = `/tmp/lifeos-vw-env-${Date.now()}.tmp`
+    writeFileSync(tmp, updated, { mode: 0o600 })
+    try {
+      await execS(`${SUDO}install -m 600 ${tmp} ${envPath}`, { shell: '/bin/bash', timeout: 15000 })
+    } finally {
+      try { unlinkSync(tmp) } catch {}
+    }
+    await execS(withShim('systemctl restart vaultwarden.service'), { shell: '/bin/bash', timeout: 60000 })
   } catch (e) {
     return res.status(500).json({ error: e?.message || 'не удалось применить' })
   }
@@ -2376,7 +2435,7 @@ app.post('/api/components/service', auth.requireAdmin, (req, res) => {
   if (!def.service) return res.status(400).json({ error: 'компонент не управляется службой' })
   const run = action === 'start' ? 'start' : 'stop'
   installs[id] = { state: 'running', log: `[${run}] ${def.service}\n` }
-  execS(cmd, { timeout: 120000, shell: '/bin/bash', env: agentEnv(process.env) })
+  execS(withShim(cmd), { timeout: 120000, shell: '/bin/bash', env: agentEnv(process.env) })
     .then(r => {
       installs[id].state = 'done'
       installs[id].log += (r?.stdout || '') + (r?.stderr || '') + `\n[готово] ${def.service}: ${run}`
@@ -2402,7 +2461,7 @@ app.post('/api/components/install', (req, res) => {
   }
   installs[id].log += `[домен] ${env.COMPONENT_DOMAIN || 'определится автоматически'}\n`
   installs[id].log += `[пароль] ${env.COMPONENT_PASSWORD ? 'будет задан (в лог не пишется)' : 'не задан — спросит при первом входе'}\n`
-  execS(def.install, { timeout: def.timeout || 900000, shell: '/bin/bash', env: agentEnv(env) })
+  execS(withShim(def.install), { timeout: def.timeout || 900000, shell: '/bin/bash', env: agentEnv(env) })
     .then(r => {
       installs[id].state = 'done'
       installs[id].log += (r?.stdout || '') + (r?.stderr || '') + '\n[установка завершена]'
@@ -2420,7 +2479,7 @@ app.post('/api/components/uninstall', (req, res) => {
   if (!def) return res.status(404).json({ error: 'компонент не найден' })
   if (uninstalls[id]?.state === 'running') return res.json({ ok: true, state: 'running' })
   uninstalls[id] = { state: 'running', log: '' }
-  execS(def.uninstall, { timeout: 120000, shell: '/bin/bash' })
+  execS(withShim(def.uninstall), { timeout: 120000, shell: '/bin/bash' })
     .then(r => {
       uninstalls[id].state = 'done'
       uninstalls[id].log += (r?.stdout || '') + (r?.stderr || '') + '\n[удаление завершено]'
@@ -2441,7 +2500,7 @@ app.post('/api/components/update', (req, res) => {
   if (!def.update) return res.status(400).json({ error: 'для этого компонента нет команды обновления' })
   if (componentUpdates[id]?.state === 'running') return res.json({ ok: true, state: 'running' })
   componentUpdates[id] = { state: 'running', log: '' }
-  execS(def.update, { timeout: def.updateTimeout || 900000, shell: '/bin/bash' })
+  execS(withShim(def.update), { timeout: def.updateTimeout || 900000, shell: '/bin/bash' })
     .then(r => {
       componentUpdates[id].state = 'done'
       componentUpdates[id].log += (r?.stdout || '') + (r?.stderr || '') + '\n[обновление завершено]'
@@ -3301,7 +3360,7 @@ app.post('/api/stt', async (req, res) => {
 // ---- Filesystem (sandboxed) ----
 app.get('/api/fs/ls', async (req, res) => {
   try {
-    const dir = safeResolve(req.query.path || '/root')
+    const dir = safeResolve(req.query.path || HOME_DIR)
     const entries = await readdir(dir, { withFileTypes: true })
     const out = []
     for (const e of entries) {
@@ -3345,12 +3404,15 @@ app.post('/api/fs/write', async (req, res) => {
 // работает. То же касалось opencode и всего, что ставится в ~/.local/bin и
 // ~/.hermes/bin. Тот же список, что и у TUI (tui-ws.js), — чтобы терминал и
 // TUI вели себя одинаково.
+// Каталоги бинарников движков. Раньше здесь стояли СТРОКИ '$HOME/...' — в PATH они
+// попадали буквально (bash не раскрывает $HOME в значениях переменных), и каталоги
+// не работали. Теперь это реальные пути от HOME_DIR.
 const AGENT_BIN_DIRS = [
-  '$HOME/.local/bin',
-  '$HOME/.hermes/bin',
-  '$HOME/.hermes/hermes-agent/.hermes/bin',
-  '$HOME/.opencode/bin',
-  '$HOME/.dsh/bin',
+  `${HOME_DIR}/.local/bin`,
+  `${HOME_DIR}/.hermes/bin`,
+  `${HOME_DIR}/.hermes/hermes-agent/.hermes/bin`,
+  `${HOME_DIR}/.opencode/bin`,
+  `${HOME_DIR}/.dsh/bin`,
 ]
 function agentEnv(extra = {}) {
   return {
@@ -3369,7 +3431,7 @@ app.post('/api/terminal', async (req, res) => {
   }
   try {
     const env = agentEnv({ TERM: 'xterm-256color' })
-    const { stdout, stderr } = await execS(command, { env, timeout: 20000, shell: '/bin/bash', cwd: safeResolve(req.body.cwd || '/root') })
+    const { stdout, stderr } = await execS(command, { env, timeout: 20000, shell: '/bin/bash', cwd: safeResolve(req.body.cwd || HOME_DIR) })
     res.json({ output: (stdout || '') + (stderr ? '\n' + stderr : '') })
   } catch (e) {
     res.json({ output: (e.stdout || '') + (e.stderr || '') + (e.message || '') })

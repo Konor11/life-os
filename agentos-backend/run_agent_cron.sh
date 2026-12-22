@@ -7,7 +7,7 @@ PROFILE="$1"; PROMPT="$2"; LABEL="$3"
 OUT=/tmp/agentos-cron-${PROFILE}.txt
 
 # Run agent via HERMES CLI with OpenRouter key from backend env file
-HERMES_KEY="$(grep '^OPENROUTER_API_KEY=' /root/.hermes/.env | cut -d= -f2- | tr -d '"' | tr -d "'")"
+HERMES_KEY="$(grep '^OPENROUTER_API_KEY=' "$HOME/.hermes/.env" | cut -d= -f2- | tr -d '"' | tr -d "'")"
 export HERMES_CUSTOM_FREEROUTER_API_KEY=""
 export OPENROUTER_API_KEY="$HERMES_KEY"
 

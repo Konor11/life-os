@@ -14,7 +14,7 @@ const TABS = [
 
 export function DesktopView() {
   const [tab, setTab] = useState('chat')
-  const [cwd, setCwd] = useState('/root')
+  const [cwd, setCwd] = useState('')
   const [fullscreen, setFullscreen] = useState(false)
 
   const HEADER_H = fullscreen ? 0 : 56

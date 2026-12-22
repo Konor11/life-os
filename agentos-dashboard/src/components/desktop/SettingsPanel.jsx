@@ -93,7 +93,7 @@ function SecuritySection() {
           </div>
         </div>
         <p className="mt-2 text-[11px] text-text-muted">
-          Пароль хранится только как scrypt-хеш в /root/.lifeos/auth.json. Учётные данные из
+          Пароль хранится только как scrypt-хеш в ~/.lifeos/auth.json. Учётные данные из
           установочного скрипта меняются здесь же — файл перезаписывается, старые входы гасятся.
         </p>
       </div>
@@ -213,10 +213,10 @@ export function SettingsPanel() {
 
             <h3 className="text-text font-semibold mt-4 mb-2 flex items-center gap-2"><Icon name="Folder" size={16} className="text-accent" /> Данные</h3>
             <Row label="Data dir" value={status.dataDir} mono />
-            <Row label="Sandbox root" value="/root, /tmp, /home" mono />
+            <Row label="Sandbox root" value={`${status.home || '~'}, /tmp, /home`} mono />
 
             <div className="mt-4 p-3 bg-bg-elevated rounded-lg text-xs text-text-muted">
-              <p className="text-text-muted">Терминал и файл-менеджер работают в рамках песочницы {'('}{'/root'}, {'/tmp'}, {'/home'}{')'} и защищены от опасных команд.</p>
+              <p className="text-text-muted">Терминал и файл-менеджер работают в рамках песочницы {'('}{status.home || '~'}, {'/tmp'}, {'/home'}{')'} и защищены от опасных команд.</p>
             </div>
           </div>
         )}
