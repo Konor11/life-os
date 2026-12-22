@@ -233,7 +233,8 @@ function safeResolve(p) {
     if (abs === d || abs.startsWith(d + '/')) return null
   }
   for (const root of ALLOWED_ROOTS) {
-    if (abs === root || abs.startsWith(root + path.sep)) return abs
+    // '/' — это весь диск: его дети не начинаются с '//', поэтому особая ветка.
+    if (root === '/' || abs === root || abs.startsWith(root + path.sep)) return abs
   }
   throw new Error(`Access denied: ${abs} not under allowed roots (${ALLOWED_ROOTS.join(', ')})`)
 }
